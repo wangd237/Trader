@@ -22,6 +22,11 @@ from tradingagents.quant.ashare_rules import (
     round_price,
     round_price_decimal,
 )
+from tradingagents.quant.indicators import (
+    INDICATOR_COLUMNS,
+    compute_index_indicators,
+    compute_indicators,
+)
 from tradingagents.quant.models import (
     BacktestReport,
     BoardType,
@@ -36,8 +41,10 @@ from tradingagents.quant.models import (
     TradeRecord,
     TradeSignal,
 )
+from tradingagents.quant.signal_engine import classify_regime, evaluate_quant_signal
 
 __all__ = [
+    "INDICATOR_COLUMNS",
     "BacktestReport",
     "BoardType",
     "EventAssessment",
@@ -58,6 +65,10 @@ __all__ = [
     "calc_lot_shares_with_fee_reserve",
     "calc_sell_costs",
     "classify_board",
+    "classify_regime",
+    "compute_index_indicators",
+    "compute_indicators",
+    "evaluate_quant_signal",
     "hfq_to_raw",
     "is_limit_down",
     "is_limit_up",
