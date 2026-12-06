@@ -26,7 +26,7 @@ def get_news(ticker, start_date, end_date) -> dict[str, str] | str:
         "tickers": ticker,
         "time_from": format_datetime_for_api(start_date),
         "time_to": format_datetime_for_api(end_date, end_of_day=True),
-        "limit": str(get_config()["news_article_limit"]),
+        "limit": str(get_config().get("news_article_limit", 20)),
     }
 
     return _make_api_request("NEWS_SENTIMENT", params)
@@ -50,9 +50,9 @@ def get_global_news(as_of_date, look_back_days: int | None = None, limit: int | 
 
     config = get_config()
     if look_back_days is None:
-        look_back_days = config["global_news_lookback_days"]
+        look_back_days = config.get("global_news_lookback_days", 7)
     if limit is None:
-        limit = config["global_news_article_limit"]
+        limit = config.get("global_news_article_limit", 10)
 
     curr_dt = datetime.strptime(as_of_date, "%Y-%m-%d")
     start_dt = curr_dt - timedelta(days=look_back_days)

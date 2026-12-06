@@ -17,7 +17,6 @@ from uuid import uuid4
 
 import tradingagents
 from tradingagents.dataflows.config import run_config_context
-from tradingagents.graph.analyst_execution import ANALYST_NODE_SPECS
 
 from .intent_kinds import structured_output_schema
 from .phase0_probe import Phase0TraceProbe, _id, _scope
@@ -75,11 +74,7 @@ class TrajectoryCollector(Phase0TraceProbe):
         self.evaluation_run_id = uuid4().hex
         self.trade_date = trade_date
         self._fingerprint_key = secrets.token_bytes(32)
-        self._available = {
-            spec.agent_node: {tool.name: tool for tool in spec.tools}
-            for key in selected_analysts
-            for spec in (ANALYST_NODE_SPECS[key],)
-        }
+        self._available: dict[str, dict] = {}
         self._emit(
             "evaluation_start",
             evaluation_run_id=self.evaluation_run_id,
@@ -156,11 +151,16 @@ class TrajectoryCollector(Phase0TraceProbe):
     ) -> None:
         state = final_state or {}
         meta = next(e for e in self.events if e["kind"] == "evaluation_start")
+        report_keys = {
+            "market": "market_report",
+            "social": "sentiment_report",
+            "news": "news_report",
+            "fundamentals": "fundamentals_report",
+        }
         reports = {
-            ANALYST_NODE_SPECS[key].report_key: bool(
-                str(state.get(ANALYST_NODE_SPECS[key].report_key) or "").strip()
-            )
+            report_keys[key]: bool(str(state.get(report_keys[key]) or "").strip())
             for key in meta["selected_analysts"]
+            if key in report_keys
         }
         reports.update({
             key: bool(str(state.get(key) or "").strip())

@@ -284,7 +284,9 @@ class TradingAgentsGraph:
             is_st=is_st,
             historical_mode=historical_mode,
         )
-        args = self.propagator.get_graph_args(callbacks=self.callbacks or None)
+        args = self.propagator.get_graph_args(
+            callbacks=getattr(self, "callbacks", None) or None
+        )
         if checkpoint_thread_id is not None:
             args.setdefault("config", {}).setdefault("configurable", {})["thread_id"] = checkpoint_thread_id
 

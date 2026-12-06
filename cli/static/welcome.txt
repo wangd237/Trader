@@ -1,4 +1,3 @@
 
   Trader
-  Multi-Agent Market Research CLI
-
+  A-Share Quantitative Signal & Risk CLI

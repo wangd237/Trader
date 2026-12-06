@@ -5,8 +5,6 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from typing import Any
 
-from tradingagents.graph.analyst_execution import ANALYST_NODE_SPECS
-
 from .intent_kinds import is_structured_output
 from .phase0_probe import Phase0TraceProbe, _scope
 
@@ -30,7 +28,13 @@ def _node_order(
     for i, event in enumerate(completed):
         positions[event["node"]].append(i)
 
-    analysts = [ANALYST_NODE_SPECS[key].agent_node for key in selected]
+    _node_map = {
+        "market": "Market Analyst",
+        "social": "Sentiment Analyst",
+        "news": "News Analyst",
+        "fundamentals": "Fundamentals Analyst",
+    }
+    analysts = [_node_map[key] for key in selected if key in _node_map]
     debate = (
         ["Bull Researcher", "Bear Researcher"] * debate_rounds
         if debate_rounds > 0 else ["Bull Researcher"]

@@ -1,24 +1,25 @@
+"""Typer CLI entry point for Trader A-share quantitative signal and backtest."""
+from __future__ import annotations
+
 import sys
+from datetime import datetime
 from enum import StrEnum
+from pathlib import Path
 from typing import Annotated
 
 import typer
 from rich.markup import escape
 
-from cli.display import console
-from cli.models import AnalystType, AssetType
-from cli.prompts import filter_analysts_for_asset_type, parse_analysts
+from cli.display import console, display_backtest_report
 from cli.run import run_analysis
-from tradingagents.backtest import iter_grid, run_backtest, summarize
-from tradingagents.default_config import DEFAULT_CONFIG
+from tradingagents.backtest import run_backtest
+from tradingagents.dataflows.symbols import safe_ticker_component
+from tradingagents.default_config import build_default_config
 from tradingagents.llm_clients.openai_client import SIGNED_IN_PROVIDERS
 from tradingagents.portfolio import load_portfolio
+from tradingagents.quant.ashare_rules import classify_board
+from tradingagents.reporting import write_backtest_report
 
-# prompt_toolkit 的 win32 输出模块只能在 Windows 上导入
-# （模块导入时会检查平台），因此应先判断操作系统，
-# 而不是捕获导入失败；这样 Windows 上真正的依赖故障
-# 不会被误当成正常情况并静默禁用下方处理逻辑。
-# 非 Windows 平台使用空元组，except 接受它且永远不会匹配（#1138）。
 if sys.platform == "win32":  # pragma: no cover - platform dependent
     from prompt_toolkit.output.win32 import NoConsoleScreenBufferError
 
@@ -28,57 +29,54 @@ else:
 
 app = typer.Typer(
     name="Trader",
-    help="Trader CLI: multi-agent market research",
-    add_completion=True,  # Enable shell completion
+    help="Trader CLI: A-share quantitative trading signals, risk gate, and backtesting",
+    add_completion=True,
 )
 
 
 @app.callback(invoke_without_command=True)
 def analyze(
     ctx: typer.Context,
+    ticker: str | None = typer.Option(None, "--ticker", help="A-share ticker, e.g. 600519.SH or 300750.SZ"),
+    date: str | None = typer.Option(None, "--date", help="EOD analysis date YYYY-MM-DD"),
+    use_llm: bool = typer.Option(
+        False,
+        "--llm/--no-llm",
+        help="Enable single-call LLM announcement screening (default: --no-llm pure quant)",
+    ),
+    portfolio: str | None = typer.Option(
+        None,
+        "--portfolio",
+        help="JSON file with current holdings and cash",
+    ),
+    capital: float = typer.Option(
+        100_000.0,
+        "--capital",
+        help="Account equity capital in RMB (default: 100000)",
+    ),
     checkpoint: bool | None = typer.Option(
         None,
         "--checkpoint/--no-checkpoint",
-        help="Enable/disable checkpoint-resume (save state after each node so a "
-        "crashed run can resume). Omit to honor TRADINGAGENTS_CHECKPOINT_ENABLED.",
+        help="Enable/disable LangGraph checkpoint resume",
     ),
     clear_checkpoints: bool = typer.Option(
         False,
         "--clear-checkpoints",
-        help="Delete all saved checkpoints before running (force fresh start).",
+        help="Delete all saved checkpoints before running",
     ),
-    portfolio: str = typer.Option(
-        None,
-        "--portfolio",
-        help="JSON file with current holdings and cash, so the trader, risk and "
-        "portfolio agents size against your actual position.",
-    ),
-    ticker: str = typer.Option(None, "--ticker", help="Ticker to analyze, e.g. NVDA or 0700.HK; skips the prompt"),
-    date: str = typer.Option(None, "--date", help="Analysis date, YYYY-MM-DD; skips the prompt"),
-    analysts: str = typer.Option(
-        None, "--analysts", help="Comma-separated analysts, e.g. market,news; skips the prompt"
-    ),
-    save: bool | None = typer.Option(
-        None, "--save/--no-save", help="Save the report under results_dir without asking"
-    ),
-    show: bool | None = typer.Option(
-        None, "--show/--no-show", help="Show the full report at the end without asking"
-    ),
-    html: bool | None = typer.Option(
-        None, "--html/--no-html",
-        help="Save the report as one HTML page too, complete_report.html, without asking (default: yes)",
-    ),
+    save: bool | None = typer.Option(None, "--save/--no-save", help="Save TradeSignal reports under results_dir"),
+    show: bool | None = typer.Option(None, "--show/--no-show", help="Display TradeSignal summary on screen"),
+    html: bool | None = typer.Option(None, "--html/--no-html", help="Also generate complete_report.html"),
 ):
-    """运行一次分析；直接执行 `trader` 默认调用此命令。
-
-    命令行标志可代替交互输入；若同时通过 TRADINGAGENTS_* 环境变量
-    提供提供商、模型、研究深度和输出语言，则整个过程无需提问。"""
+    """Run single-date A-share quantitative signal & risk analysis."""
     if ctx.invoked_subcommand is not None:
         return
     if clear_checkpoints:
         from tradingagents.graph.checkpointer import clear_all_checkpoints
-        n = clear_all_checkpoints(DEFAULT_CONFIG["data_cache_dir"])
+
+        n = clear_all_checkpoints(build_default_config()["data_cache_dir"])
         console.print(f"[yellow]Cleared {n} checkpoint(s).[/yellow]")
+
     portfolio_context = None
     if portfolio:
         try:
@@ -87,17 +85,21 @@ def analyze(
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(code=1) from None
 
+    flags = {
+        "ticker": ticker,
+        "date": date,
+        "use_llm": use_llm,
+        "capital": capital,
+        "save": save,
+        "show": show,
+        "html": html,
+    }
     try:
-        flags = {"ticker": ticker, "date": date, "analysts": analysts, "save": save, "show": show, "html": html}
         run_analysis(checkpoint=checkpoint, portfolio=portfolio_context, flags=flags)
     except _NO_CONSOLE_ERRORS:
-        # 没有控制台缓冲区的终端无法显示交互式提问；
-        # 应向 stderr 输出一行可操作的纯文本提示，
-        # 而不是 prompt_toolkit 的异常堆栈；这里 rich 也可能无法渲染（#1138）。
         typer.echo(
-            "Error: no Windows console available. The interactive CLI needs a real "
-            "console buffer — run it from Windows Terminal, PowerShell, or cmd.exe "
-            "rather than a piped or embedded terminal.",
+            "Error: no Windows console available. Pass --ticker/--date/--no-llm/--no-save/--show "
+            "or run from a real console window.",
             err=True,
         )
         raise typer.Exit(code=1) from None
@@ -105,73 +107,60 @@ def analyze(
 
 @app.command()
 def backtest(
-    tickers: str = typer.Argument(..., help="Comma-separated tickers, e.g. NVDA,AAPL"),
-    start: str = typer.Option(..., "--start", help="First analysis date, YYYY-MM-DD"),
-    end: str = typer.Option(..., "--end", help="Last analysis date, YYYY-MM-DD"),
-    every: int = typer.Option(7, "--every", help="Days between analysis dates"),
-    analysts: str = typer.Option(
-        None, "--analysts", help="Comma-separated analysts to run: market, sentiment, news, fundamentals; omit for all the asset type allows"
+    ticker: str = typer.Argument(..., help="A-share ticker, e.g. 600519.SH"),
+    start: str = typer.Option(..., "--start", help="First backtest date YYYY-MM-DD"),
+    end: str = typer.Option(..., "--end", help="Last backtest date YYYY-MM-DD"),
+    capital: float = typer.Option(100_000.0, "--capital", help="Initial capital in RMB"),
+    use_llm: bool = typer.Option(
+        False,
+        "--llm/--no-llm",
+        help="Enable single-call LLM announcement screening (default: --no-llm)",
     ),
-    asset_type: str = typer.Option("stock", "--asset-type", help="stock or crypto"),
-    portfolio: str = typer.Option(
-        None, "--portfolio", help="JSON file with holdings and cash, held constant across the grid"
-    ),
-    run_id: str = typer.Option(
-        None, "--run-id", help="Continue an earlier sweep: its cells are skipped and its log reused"
-    ),
+    save: bool = typer.Option(False, "--save/--no-save", help="Save Markdown/JSON/HTML backtest report"),
+    html: bool = typer.Option(True, "--html/--no-html", help="Include HTML backtest report when saving"),
 ):
-    """对多个 ticker 和日期组合中的历史决策进行评分。"""
-
+    """Run daily bar-level A-share backtest with T+1, price limits, and realistic fees."""
+    norm_ticker = ticker.strip().upper()
     try:
-        dates = iter_grid(start, end, every)
-        book = load_portfolio(portfolio) if portfolio else None
-        kind = AssetType(asset_type.strip().lower())
-        # 分析师名称与合法性校验和普通分析一致；
-        # 如果未指定分析师，则运行该资产类型允许的所有分析师。
-        chosen = (parse_analysts(analysts, kind) if analysts
-                  else filter_analysts_for_asset_type(list(AnalystType), kind))
+        classify_board(norm_ticker)
     except ValueError as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from None
 
-    names = [t.strip() for t in tickers.split(",") if t.strip()]
-    if not names:
-        console.print("[red]No ticker to analyze; pass them comma-separated, e.g. NVDA,AAPL[/red]")
-        raise typer.Exit(code=1)
-
-    def show_progress(done, total, ticker, date):
-        console.print(f"[dim][{done}/{total}] {ticker} {date}[/dim]")
-
-    kwargs = {"asset_type": kind.value, "portfolio": book, "run_id": run_id, "progress": show_progress,
-              "selected_analysts": [a.value for a in chosen]}
-
+    cfg = build_default_config()
     try:
-        result = run_backtest(names, dates, DEFAULT_CONFIG, **kwargs)
-    except Exception as exc:  # a missing key or an unknown analyst is a setup error
+        report = run_backtest(
+            norm_ticker,
+            start,
+            end,
+            initial_capital=capital,
+            use_llm=use_llm,
+            cache_dir=cfg.get("data_cache_dir"),
+        )
+    except Exception as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from None
-    console.print(summarize(result).render())
-    console.print(f"\nRan {result.cells_run} cells, skipped {result.skipped}. Log: {result.log_path}")
-    console.print(f"Continue or settle this sweep: --run-id {result.run_id}")
-    for ticker, date, reason in result.failures:
-        console.print(f"[yellow]failed:[/yellow] {ticker} {date}: {reason}")
-    for ticker, reason in result.settlement_failures:
-        console.print(f"[yellow]unsettled:[/yellow] {ticker}: {reason}")
+
+    display_backtest_report(report)
+    if save:
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        out_dir = Path(cfg["results_dir"]) / "backtest" / f"{safe_ticker_component(norm_ticker)}_{stamp}"
+        md_path = write_backtest_report(report, out_dir, html=html)
+        console.print(f"\n[green]✓ Backtest report saved to:[/green] {out_dir.resolve()} ({md_path.name})")
 
 
-# `login` 和 `logout` 处理的是需要账户登录的提供商，而非使用 API Key 的提供商。
 Plan = StrEnum("Plan", {name: name for name in SIGNED_IN_PROVIDERS})
 
 
 @app.command()
 def login(plan: Annotated[Plan, typer.Argument(help="The plan to sign in with")]):
-    """通过 ChatGPT Plus 或 Pro 订阅登录 chatgpt 提供商。"""
+    """Sign in to chatgpt provider via ChatGPT Plus/Pro subscription."""
     from tradingagents.llm_clients import chatgpt_auth
 
     try:
-        # 将登录地址输出为不换行的一整行，便于完整复制。
         email = chatgpt_auth.sign_in(
-            say=lambda line: console.print(line, soft_wrap=True, markup=False, highlight=False))
+            say=lambda line: console.print(line, soft_wrap=True, markup=False, highlight=False)
+        )
     except chatgpt_auth.ChatGPTAuthError as exc:
         console.print(f"[red]{escape(str(exc))}[/red]")
         raise typer.Exit(code=1) from None
@@ -180,15 +169,16 @@ def login(plan: Annotated[Plan, typer.Argument(help="The plan to sign in with")]
 
 @app.command()
 def logout(plan: Annotated[Plan, typer.Argument(help="The plan to sign out of")]):
-    """退出 ChatGPT 账户：撤销当前设备的访问权限并清除本地登录信息。"""
+    """Sign out of ChatGPT account."""
     from tradingagents.llm_clients import chatgpt_auth
 
     outcome = chatgpt_auth.sign_out()
     if outcome == "revoked":
         console.print("Signed out of ChatGPT.")
     elif outcome == "forgotten":
-        console.print("[yellow]Signed out here, but OpenAI could not be reached to revoke the sign-in; "
-                      "it stays valid at OpenAI until it expires.[/yellow]")
+        console.print(
+            "[yellow]Signed out here, but OpenAI could not be reached to revoke the sign-in.[/yellow]"
+        )
     else:
         console.print("Not signed in to ChatGPT.")
 

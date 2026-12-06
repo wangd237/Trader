@@ -10,21 +10,11 @@ from dotenv import find_dotenv, set_key
 from rich.markup import escape
 
 from cli.display import console
-from cli.models import AnalystType, AssetType
 from tradingagents.llm_clients.api_key_env import get_api_key_env
 from tradingagents.llm_clients.model_catalog import get_model_options
 from tradingagents.llm_clients.openai_client import OPENAI_COMPATIBLE_PROVIDERS, SIGNED_IN_PROVIDERS
 
-TICKER_INPUT_EXAMPLES = "SPY, 0700.HK, BTC-USD"
-
-ANALYST_CHOICES = [
-    ("Market Analyst", AnalystType.MARKET),
-    ("Sentiment Analyst", AnalystType.SOCIAL),
-    ("News Analyst", AnalystType.NEWS),
-    ("Fundamentals Analyst", AnalystType.FUNDAMENTALS),
-]
-
-CRYPTO_SUFFIXES = ("-USD", "-USDT", "-USDC", "-BTC", "-ETH")
+TICKER_INPUT_EXAMPLES = "600519.SH, 000001.SZ, 300750.SZ, 688981.SH"
 
 
 # 统一各个选项菜单的显示样式。
@@ -90,30 +80,8 @@ def parse_analysis_date(value: str) -> str:
     return day.isoformat()
 
 
-def parse_analysts(value: str, asset_type: AssetType) -> list[AnalystType]:
-    """解析逗号分隔的分析师名称，按固定顺序排列，并校验资产类型是否支持。"""
-    # 用户看到的名称为 "sentiment"，分析师内部标识则为 "social"。
-    names = [{"sentiment": "social"}.get(n, n) for n in (n.strip().lower() for n in value.split(",")) if n]
-    if not names:
-        raise ValueError("name at least one analyst")
-    known = {a.value: a for a in AnalystType}
-    unknown = [n for n in names if n not in known]
-    if unknown:
-        choices = ", ".join("sentiment" if name == "social" else name for name in known)
-        raise ValueError(f"unknown analyst {', '.join(unknown)}; choose from {choices}")
-    available = filter_analysts_for_asset_type(list(known.values()), asset_type)
-    unavailable = [n for n in names if known[n] not in available]
-    if unavailable:
-        raise ValueError(f"{', '.join(unavailable)} is not available for {asset_type.value}")
-    return [a for a in available if a.value in names]
-
-
 def normalize_ticker_symbol(ticker: str) -> str:
-    """将用户输入转换成标准 Yahoo 代码，统一符号映射来源。
-
-    调用数据层的 ``normalize_symbol``，确保 CLI 传入的标的代码
-    与行情数据查询完全一致，例如 ``BTCUSD`` → ``BTC-USD``，
-    ``XAUUSD`` → ``GC=F``。若数据层不可用，退回简单的大写转换。"""
+    """将用户输入转换成标准代码；若数据层不可用，退回简单的大写转换。"""
     try:
         from tradingagents.dataflows.symbols import normalize_symbol
 
@@ -122,96 +90,9 @@ def normalize_ticker_symbol(ticker: str) -> str:
         return ticker.strip().upper()
 
 
-def detect_asset_type(ticker: str) -> AssetType:
-    """依据标准化代码判断资产类型，使 BTCUSD 和 BTC-USDT
-    都正确识别为加密资产（#981/#982），与实际数据查询一致。"""
-    canonical = normalize_ticker_symbol(ticker)
-    if canonical.endswith(CRYPTO_SUFFIXES):
-        return AssetType.CRYPTO
-    return AssetType.STOCK
-
-
-def filter_analysts_for_asset_type(
-    analysts: list[AnalystType], asset_type: AssetType
-) -> list[AnalystType]:
-    if asset_type != AssetType.CRYPTO:
-        return analysts
-    return [
-        analyst
-        for analyst in analysts
-        if analyst != AnalystType.FUNDAMENTALS
-    ]
-
-
 def _matching_choice(options, default):
     """返回与 ``default`` 相匹配的选项值；若无匹配则返回 None，不更改菜单。"""
     return next((value for _, value in options if value == default), None)
-
-
-def select_analysts(asset_type: AssetType = AssetType.STOCK, default=None) -> list[AnalystType]:
-    """通过交互式复选框选择分析师。
-
-    ``default`` 仅用于预选上次运行的分析师，提示仍然显示。"""
-    available_analysts = filter_analysts_for_asset_type(
-        [value for _, value in ANALYST_CHOICES],
-        asset_type,
-    )
-    choices = questionary.checkbox(
-        "Select Your [Analysts Team]:",
-        choices=[
-            questionary.Choice(display, value=value, checked=value.value in (default or []))
-            for display, value in ANALYST_CHOICES
-            if value in available_analysts
-        ],
-        instruction="\n- Press Space to select/unselect analysts\n- Press 'a' to select/unselect all\n- Press Enter when done",
-        validate=lambda x: len(x) > 0 or "You must select at least one analyst.",
-        style=questionary.Style(
-            [
-                ("checkbox-selected", "fg:green"),
-                ("selected", "fg:green noinherit"),
-                ("highlighted", "noinherit"),
-                ("pointer", "noinherit"),
-            ]
-        ),
-    ).ask()
-
-    if not choices:
-        console.print("\n[red]No analysts selected. Exiting...[/red]")
-        exit(1)
-
-    return choices
-
-
-def select_research_depth(default=None) -> int:
-    """通过交互式菜单选择研究深度。"""
-
-    DEPTH_OPTIONS = [
-        ("Shallow - Quick research, few debate and strategy discussion rounds", 1),
-        ("Medium - Middle ground, moderate debate rounds and strategy discussion", 3),
-        ("Deep - Comprehensive research, in depth debate and strategy discussion", 5),
-    ]
-
-    choice = questionary.select(
-        "Select Your [Research Depth]:",
-        choices=[
-            questionary.Choice(display, value=value) for display, value in DEPTH_OPTIONS
-        ],
-        default=_matching_choice(DEPTH_OPTIONS, default),
-        instruction="\n- Use arrow keys to navigate\n- Press Enter to select",
-        style=questionary.Style(
-            [
-                ("selected", "fg:yellow noinherit"),
-                ("highlighted", "fg:yellow noinherit"),
-                ("pointer", "fg:yellow noinherit"),
-            ]
-        ),
-    ).ask()
-
-    if choice is None:
-        console.print("\n[red]No research depth selected. Exiting...[/red]")
-        exit(1)
-
-    return choice
 
 
 # 主流 OpenRouter 聊天模型提供商的命名空间。优先展示这些提供商

@@ -133,3 +133,21 @@ def test_legacy_mode_is_preserved():
 def test_fake_host_not_mistaken_for_official(monkeypatch):
     set_three(monkeypatch, "https://api.deepseek.com.attacker.test/v1")
     assert resolve_unified()[0] == "openai_compatible"
+
+
+@pytest.mark.unit
+def test_env_example_exposes_llm_settings_and_opt_in_langsmith_tracing():
+    from pathlib import Path
+
+    env_file = Path(__file__).resolve().parents[1] / ".env.example"
+    lines = env_file.read_text(encoding="utf-8").splitlines()
+    settings = dict(
+        line.split("=", 1) for line in lines if line.strip() and not line.startswith("#")
+    )
+    assert list(settings) == [
+        "LLM_API_KEY", "LLM_MODEL", "LLM_BASE_URL",
+        "TRADINGAGENTS_OUTPUT_LANGUAGE", "TRADINGAGENTS_RESULTS_DIR",
+        "LANGSMITH_TRACING", "LANGSMITH_API_KEY", "LANGSMITH_PROJECT",
+    ]
+    assert settings["LLM_API_KEY"] == ""
+

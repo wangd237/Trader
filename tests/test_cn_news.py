@@ -78,7 +78,7 @@ def test_router_vendor_order_prioritises_cn_news():
     from tradingagents.dataflows.router import VENDOR_METHODS
     from tradingagents.default_config import DEFAULT_CONFIG
 
-    assert DEFAULT_CONFIG["data_vendors"]["news_data"] == "cn_news,yfinance"
+    assert DEFAULT_CONFIG["data_vendors"]["news_data"].split(",")[0].strip() == "cn_news"
     assert "cn_news" in VENDOR_METHODS["get_news"]
     assert "cn_news" in VENDOR_METHODS["get_global_news"]
 

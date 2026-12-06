@@ -61,9 +61,8 @@ def test_an_unattended_run_contacts_no_server(monkeypatch):
     monkeypatch.setattr(updates.requests, "get", lambda *a, **k: calls.append(a))
     started = []
     monkeypatch.setattr(updates.threading, "Thread", lambda *a, **k: started.append(1))
-    with mock.patch.dict(os.environ, ENV, clear=False), \
-         mock.patch.object(cli_selections, "ensure_api_key"):
-        cli_selections.get_user_selections({"ticker": "AAPL", "date": "2026-09-01", "analysts": "market"})
+    with mock.patch.dict(os.environ, ENV, clear=False):
+        cli_selections.get_user_selections({"ticker": "600519.SH", "date": "2026-09-01", "use_llm": False})
     assert calls == [] and started == []
 
 
