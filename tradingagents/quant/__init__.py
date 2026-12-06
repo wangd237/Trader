@@ -22,6 +22,7 @@ from tradingagents.quant.ashare_rules import (
     round_price,
     round_price_decimal,
 )
+from tradingagents.quant.event_filter import HIGH_KEYWORDS, VETO_KEYWORDS, assess_events
 from tradingagents.quant.indicators import (
     INDICATOR_COLUMNS,
     compute_index_indicators,
@@ -41,10 +42,13 @@ from tradingagents.quant.models import (
     TradeRecord,
     TradeSignal,
 )
+from tradingagents.quant.risk_gate import apply_risk_gate
 from tradingagents.quant.signal_engine import classify_regime, evaluate_quant_signal
 
 __all__ = [
+    "HIGH_KEYWORDS",
     "INDICATOR_COLUMNS",
+    "VETO_KEYWORDS",
     "BacktestReport",
     "BoardType",
     "EventAssessment",
@@ -58,6 +62,8 @@ __all__ = [
     "TradeCosts",
     "TradeRecord",
     "TradeSignal",
+    "apply_risk_gate",
+    "assess_events",
     "calc_adj_factor",
     "calc_buy_costs",
     "calc_limit_prices",
