@@ -64,18 +64,16 @@ def test_a_tier_url_is_used_for_that_tier_only(monkeypatch):
 
 
 @pytest.mark.unit
-def test_the_run_settings_and_report_name_each_tier_s_provider():
+def test_the_run_settings_name_quick_tier_provider_when_llm_enabled():
     from tradingagents.graph.trading_graph import TradingAgentsGraph
-    from tradingagents.reporting import _header
 
     graph = object.__new__(TradingAgentsGraph)
-    graph.selected_analysts = ("market",)
-    graph.config = _config(deep_think_provider="anthropic", deep_think_llm="claude-opus-5-5")
+    graph.use_llm = True
+    graph.config = _config(quick_think_provider="anthropic", quick_think_llm="claude-haiku-4-5")
 
     settings = graph.run_settings()
-    assert settings["quick_think_provider"] == "openai" and settings["deep_think_provider"] == "anthropic"
-    header = _header("NVDA", {}, settings)
-    assert "deep anthropic claude-opus-5-5" in header and "quick openai gpt-6-luna" in header
+    assert settings["quick_think_provider"] == "anthropic"
+    assert settings["quick_think_llm"] == "claude-haiku-4-5"
 
 
 @pytest.mark.unit

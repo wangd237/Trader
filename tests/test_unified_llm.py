@@ -46,14 +46,14 @@ def test_unified_overrides_legacy_tiers_but_not_unrelated_settings(monkeypatch):
     monkeypatch.setenv("TRADINGAGENTS_LLM_PROVIDER", "google")
     monkeypatch.setenv("TRADINGAGENTS_QUICK_THINK_LLM", "old")
     monkeypatch.setenv("TRADINGAGENTS_DEEP_THINK_PROVIDER", "anthropic")
-    monkeypatch.setenv("TRADINGAGENTS_MAX_DEBATE_ROUNDS", "3")
+    monkeypatch.setenv("TRADINGAGENTS_MAX_RECUR_LIMIT", "150")
     set_three(monkeypatch, model="deepseek-reasoner")
     cfg = build_default_config()
     assert cfg["unified_llm"] is True
     assert cfg["llm_provider"] == "deepseek"
     assert cfg["quick_think_llm"] == cfg["deep_think_llm"] == "deepseek-reasoner"
     assert cfg["quick_think_provider"] is cfg["deep_think_provider"] is None
-    assert cfg["max_debate_rounds"] == 3
+    assert cfg["max_recur_limit"] == 150
     assert "test-key" not in str(cfg)
 
 
