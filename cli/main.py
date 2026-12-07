@@ -23,6 +23,7 @@ from tradingagents.llm_clients.openai_client import SIGNED_IN_PROVIDERS
 from tradingagents.platform.account_service import AccountService
 from tradingagents.platform.db import backup_db, migrate_db, restore_db
 from tradingagents.platform.paths import ConfigurationError, resolve_platform_paths
+from tradingagents.platform.watchlist_service import WatchlistService
 from tradingagents.portfolio import load_portfolio
 from tradingagents.quant.ashare_rules import classify_board
 from tradingagents.quant.models import StrategyConfig
@@ -418,6 +419,80 @@ def account_void(
         console.print(f"[red]{escape(str(exc))}[/red]", soft_wrap=True)
         raise typer.Exit(code=1) from None
     console.print(f"[green]✓ Voided {norm_kind} #{record_id}[/green]", soft_wrap=True)
+
+
+watchlist_app = typer.Typer(name="watchlist", help="Manage the A-share watchlist pool.")
+app.add_typer(watchlist_app, name="watchlist")
+
+
+def _open_watchlist_service(data_dir: str | None) -> WatchlistService:
+    paths = resolve_platform_paths(explicit_dir=data_dir)
+    migrate_db(paths.db_path, backups_dir=paths.backups_dir)
+    return WatchlistService(paths.db_path)
+
+
+@watchlist_app.command("add")
+def watchlist_add(
+    ticker: Annotated[str, typer.Argument(help="A-share ticker, e.g. 600519.SH")],
+    name: str = typer.Option("", "--name", help="Display name"),
+    group: str = typer.Option("默认分组", "--group", help="Watchlist group"),
+    industry: str | None = typer.Option(None, "--industry", help="Industry label"),
+    notes: str = typer.Option("", "--notes", help="Notes"),
+    data_dir: str | None = typer.Option(None, "--data-dir", help="Override TRADER_DATA_DIR"),
+):
+    """Add or reactivate a symbol in the watchlist."""
+    try:
+        svc = _open_watchlist_service(data_dir)
+        item = svc.add_item(
+            ticker, name=name, group_name=group, industry=industry, notes=notes
+        )
+    except (ConfigurationError, ValueError, KeyError, sqlite3.Error, OSError) as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]", soft_wrap=True)
+        raise typer.Exit(code=1) from None
+    console.print(
+        f"[green]✓ Added {item.ticker}[/green] ({escape(item.name or '-')}, {escape(item.group_name)}, {escape(item.industry)})",
+        soft_wrap=True,
+    )
+
+
+@watchlist_app.command("remove")
+def watchlist_remove(
+    ticker: Annotated[str, typer.Argument(help="A-share ticker to remove")],
+    data_dir: str | None = typer.Option(None, "--data-dir", help="Override TRADER_DATA_DIR"),
+):
+    """Deactivate a symbol in the watchlist."""
+    try:
+        svc = _open_watchlist_service(data_dir)
+        svc.remove_item(ticker)
+    except (ConfigurationError, ValueError, KeyError, sqlite3.Error, OSError) as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]", soft_wrap=True)
+        raise typer.Exit(code=1) from None
+    console.print(f"[green]✓ Removed {escape(ticker.strip().upper())}[/green]", soft_wrap=True)
+
+
+@watchlist_app.command("list")
+def watchlist_list(
+    group: str | None = typer.Option(None, "--group", help="Filter by group"),
+    all_items: bool = typer.Option(False, "--all", help="Include inactive items"),
+    data_dir: str | None = typer.Option(None, "--data-dir", help="Override TRADER_DATA_DIR"),
+):
+    """List watchlist symbols."""
+    try:
+        svc = _open_watchlist_service(data_dir)
+        items = svc.list_items(group_name=group, active_only=not all_items)
+    except (ConfigurationError, ValueError, KeyError, sqlite3.Error, OSError) as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]", soft_wrap=True)
+        raise typer.Exit(code=1) from None
+    if not items:
+        console.print("[yellow]Watchlist is empty.[/yellow]")
+        return
+    for item in items:
+        state = "ACTIVE" if item.is_active else "INACTIVE"
+        console.print(
+            f"  {item.ticker} | {escape(item.name or '-')} | {item.board} | "
+            f"{escape(item.group_name)} | {escape(item.industry)} | {state}",
+            soft_wrap=True,
+        )
 
 
 if __name__ == "__main__":

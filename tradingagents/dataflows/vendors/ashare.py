@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
 from datetime import date as calendar_date, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 import pandas as pd
@@ -688,6 +690,17 @@ def load_index_ohlcv(
     return out
 
 
+def extract_announcement_id(ticker: str, published_at: str, title: str, link: str) -> str:
+    """Derive a stable announcement_id from CNINFO link query or deterministic sha256 fallback."""
+    if link:
+        query = parse_qs(urlparse(link).query)
+        ann_id = query.get("announcementId", [""])[0].strip()
+        if ann_id:
+            return ann_id
+    payload = f"{ticker.strip().upper()}|{published_at.strip()}|{title.strip()}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
 def load_announcements(symbol: str, start: str, end: str) -> list[dict[str, str]]:
     """Load lightweight CNINFO announcement titles strictly <= end 23:59:59 without PDFs."""
     code, _ = _code(symbol)
@@ -695,19 +708,24 @@ def load_announcements(symbol: str, start: str, end: str) -> list[dict[str, str]
     df = _announcement_frame(symbol, start, end)
     if df.empty:
         return []
+    norm_ticker = symbol.strip().upper()
     items: list[dict[str, str]] = []
     for _, row in df.iterrows():
         ts = row["公告时间"]
         if pd.isna(ts):
             continue
+        title = str(row["公告标题"]).strip()
+        published_at = ts.strftime("%Y-%m-%d %H:%M:%S")
+        link = str(row["公告链接"]).strip()
         items.append(
             {
-                "ticker": symbol.strip().upper(),
+                "announcement_id": extract_announcement_id(norm_ticker, published_at, title, link),
+                "ticker": norm_ticker,
                 "code": code,
-                "title": str(row["公告标题"]).strip(),
-                "published_at": ts.strftime("%Y-%m-%d %H:%M:%S"),
+                "title": title,
+                "published_at": published_at,
                 "published_date": ts.strftime("%Y-%m-%d"),
-                "link": str(row["公告链接"]).strip(),
+                "link": link,
             }
         )
     return items

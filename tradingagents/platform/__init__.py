@@ -7,6 +7,11 @@ from tradingagents.platform.account_service import (
     EquitySnapshot,
     PositionView,
 )
+from tradingagents.platform.announcement_store import (
+    AnnouncementStore,
+    CachedAnnouncement,
+    compute_window_content_hash,
+)
 from tradingagents.platform.db import (
     MIGRATIONS_DIR,
     backup_db,
@@ -30,10 +35,13 @@ from tradingagents.platform.paths import (
     resolve_data_dir,
     resolve_platform_paths,
 )
+from tradingagents.platform.watchlist_service import WatchlistItem, WatchlistService
 
 __all__ = [
     "AccountService",
     "AccountSummary",
+    "AnnouncementStore",
+    "CachedAnnouncement",
     "CashFlowRecord",
     "ConfigurationError",
     "CorporateActionRecord",
@@ -44,8 +52,11 @@ __all__ = [
     "MIGRATIONS_DIR",
     "PlatformPaths",
     "PositionView",
+    "WatchlistItem",
+    "WatchlistService",
     "backup_db",
     "compute_available_shares",
+    "compute_window_content_hash",
     "connect_db",
     "migrate_db",
     "replay_ledger",
