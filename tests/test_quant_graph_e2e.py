@@ -188,3 +188,28 @@ def test_holding_portfolio_context_emits_hold_or_sell_on_veto(tmp_path, monkeypa
     _patch_ashare(monkeypatch, stock_df, index_df, announcements=veto_anns)
     _, sig_sell = graph.propagate("600519.SH", trade_date, portfolio=portfolio)
     assert sig_sell.action == TradeAction.SELL
+
+
+@pytest.mark.unit
+def test_historical_single_date_auto_skips_live_st_profile(tmp_path, monkeypatch):
+    stock_df, index_df, trade_date = _make_pullback_frames()
+    monkeypatch.setattr(ashare, "load_dual_ohlcv", lambda *a, **k: stock_df)
+    monkeypatch.setattr(ashare, "load_index_ohlcv", lambda *a, **k: index_df)
+    monkeypatch.setattr(ashare, "load_announcements", lambda *a, **k: [])
+    monkeypatch.setattr(
+        ashare,
+        "load_security_profile",
+        lambda sym: (_ for _ in ()).throw(AssertionError("historical run must not fetch live ST profile")),
+    )
+    cfg = {
+        **DEFAULT_CONFIG,
+        "results_dir": str(tmp_path / "results"),
+        "data_cache_dir": str(tmp_path / "cache"),
+        "use_llm": False,
+    }
+    graph = TradingAgentsGraph(use_llm=False, config=cfg)
+    _, sig = graph.propagate("600519.SH", trade_date, capital=200_000.0)
+    st_check = next(c for c in sig.risk_checks if c.rule == "st_delist_check")
+    assert st_check.passed is True
+    assert st_check.severity == "SKIPPED_HISTORICAL"
+    assert any("survivorship_bias_warning" in w for w in sig.warnings)

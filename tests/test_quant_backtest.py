@@ -316,3 +316,24 @@ def test_gap_down_stop_and_time_stop_exit(monkeypatch):
     assert rep_time.total_trades == 1
     assert rep_time.trades[0].exit_reason == "SIGNAL_SELL"
     assert rep_time.trades[0].holding_days == 3
+
+
+@pytest.mark.unit
+def test_open_position_at_end_date_includes_open_trade_fees(monkeypatch):
+    stock_df, index_df = _base_dual_and_index(130, base_price=10.0)
+    sig_idx = 110
+    _set_bar(stock_df, sig_idx, 10.0, 10.0, 10.0, 10.0)
+    _set_bar(stock_df, sig_idx + 1, 10.0, 10.2, 9.9, 10.1)  # entry day
+    _set_bar(stock_df, sig_idx + 2, 10.1, 10.3, 10.0, 10.2)  # end_date still open
+
+    monkeypatch.setattr(
+        bt,
+        "evaluate_quant_signal",
+        _scripted_evaluator(sig_idx, entry_ref=10.0, stop_loss=9.5, tp1=11.0, tp2=11.75),
+    )
+    start_d = stock_df["Date"].iloc[sig_idx].strftime("%Y-%m-%d")
+    end_d = stock_df["Date"].iloc[sig_idx + 2].strftime("%Y-%m-%d")
+    rep = bt.run_backtest("600519.SH", start_d, end_d, stock_df=stock_df, index_df=index_df)
+    assert rep.total_trades == 0
+    assert any("open_position_at_end_date" in w for w in rep.warnings)
+    assert rep.total_fees > 0.0

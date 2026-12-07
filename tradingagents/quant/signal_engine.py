@@ -253,6 +253,17 @@ def evaluate_quant_signal(
         has_setup = False
         reasons.append(f"No long setup triggered (stock_regime={stock_regime}, market_regime={market_regime})")
 
+    if index_df is not None and not index_df.empty and "Date" in index_df.columns:
+        idx_dates = pd.to_datetime(index_df["Date"])
+        if trade_date is not None:
+            idx_dates = idx_dates[idx_dates <= pd.Timestamp(trade_date)]
+        if not idx_dates.empty:
+            idx_latest_str = pd.Timestamp(idx_dates.max()).strftime("%Y-%m-%d")
+            if row_date < idx_latest_str:
+                reasons.append(
+                    f"stale_bar_warning: latest stock bar {row_date} lags benchmark bar {idx_latest_str} (possible suspension)"
+                )
+
     entry_ref = round_price(raw_close)
     next_limit_up, _ = calc_limit_prices(ticker, entry_ref, row_date, is_st=is_st)
     entry_upper = min(round_price(entry_ref * (1.0 + cfg.entry_upper_pct)), next_limit_up)

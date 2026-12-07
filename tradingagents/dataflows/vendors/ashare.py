@@ -581,8 +581,7 @@ def load_dual_ohlcv(
     hfq_df = _price_frame(symbol, start, end, adjust="hfq", drop_invalid_close=False)
 
     if "Amount" not in raw_df.columns:
-        raw_df = raw_df.copy()
-        raw_df["Amount"] = 0.0
+        raise ValueError(f"Missing required 'Amount' column in raw OHLCV for {symbol}")
 
     raw_sub = raw_df[["Date", "Open", "High", "Low", "Close", "Volume", "Amount"]].drop_duplicates(
         subset=["Date"], keep="last"
@@ -606,17 +605,19 @@ def load_dual_ohlcv(
     merged["AdjFactor"] = merged["HfqClose"] / merged["Close"]
     merged = _coerce_numeric_columns(merged[_DUAL_COLUMNS], _DUAL_COLUMNS)
 
+    price_cols = ("Open", "High", "Low", "Close", "HfqOpen", "HfqHigh", "HfqLow", "HfqClose")
     invalid_prices = (
-        merged["Close"].isna()
-        | (merged["Close"] <= 0)
-        | merged["HfqClose"].isna()
-        | (merged["HfqClose"] <= 0)
-        | merged["AdjFactor"].isna()
+        merged["AdjFactor"].isna()
         | ~np.isfinite(merged["AdjFactor"])
         | (merged["AdjFactor"] <= 0)
+        | merged["Amount"].isna()
+        | ~np.isfinite(merged["Amount"])
+        | (merged["Amount"] < 0)
     )
+    for col in price_cols:
+        invalid_prices = invalid_prices | merged[col].isna() | ~np.isfinite(merged[col]) | (merged[col] <= 0)
     if invalid_prices.any():
-        raise ValueError(f"Invalid adjustment factor or close price in dual OHLCV for {symbol}")
+        raise ValueError(f"Invalid OHLC, Amount, or adjustment factor in dual OHLCV for {symbol}")
 
     _write_cached_frame(cache_dir, kind="dual", symbol=symbol, start=start, end=end, df=merged)
     return merged

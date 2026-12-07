@@ -262,3 +262,40 @@ def test_load_security_profile_detects_st(monkeypatch):
     monkeypatch.setattr(ashare, "company_identity", lambda sym: {"company_name": "贵州茅台", "industry": "白酒"})
     prof2 = ashare.load_security_profile("600519.SH")
     assert prof2["is_st"] is False
+
+
+@pytest.mark.unit
+def test_load_dual_ohlcv_fails_fast_on_missing_amount_or_invalid_ohlc(tmp_path, monkeypatch):
+    dates = pd.to_datetime(["2026-01-05", "2026-01-06"])
+    raw_no_amount = pd.DataFrame({
+        "Date": dates,
+        "Open": [10.0, 10.2],
+        "High": [10.3, 10.5],
+        "Low": [9.9, 10.1],
+        "Close": [10.1, 10.4],
+        "Volume": [1000.0, 1200.0],
+    })
+    hfq_ok = pd.DataFrame({
+        "Date": dates,
+        "Open": [20.0, 20.4],
+        "High": [20.6, 21.0],
+        "Low": [19.8, 20.2],
+        "Close": [20.2, 20.8],
+        "Volume": [1000.0, 1200.0],
+    })
+    monkeypatch.setattr(
+        ashare,
+        "_price_frame",
+        lambda sym, s, e, adjust="", **kw: raw_no_amount if adjust == "" else hfq_ok,
+    )
+    with pytest.raises(ValueError, match="Amount"):
+        ashare.load_dual_ohlcv("600519.SH", "2026-01-05", "2026-01-06", cache_dir=tmp_path)
+
+    raw_bad_low = raw_no_amount.assign(Amount=[1e5, 1e5], Low=[0.0, 10.1])
+    monkeypatch.setattr(
+        ashare,
+        "_price_frame",
+        lambda sym, s, e, adjust="", **kw: raw_bad_low if adjust == "" else hfq_ok,
+    )
+    with pytest.raises(ValueError, match="Invalid OHLC"):
+        ashare.load_dual_ohlcv("600519.SH", "2026-01-05", "2026-01-06", cache_dir=tmp_path)

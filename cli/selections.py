@@ -57,11 +57,14 @@ def _from_flag(parse, value, *args):
         raise typer.Exit(code=1) from None
 
 
-def _check_quick_provider(provider: str, backend_url: str | None = None) -> None:
-    if DEFAULT_CONFIG.get("unified_llm"):
+def check_quick_provider(
+    provider: str, backend_url: str | None = None, *, config: dict | None = None
+) -> None:
+    cfg = DEFAULT_CONFIG if config is None else config
+    if cfg.get("unified_llm"):
         return
-    quick_provider = (DEFAULT_CONFIG.get("quick_think_provider") or provider).lower()
-    url = DEFAULT_CONFIG.get("quick_think_backend_url") or (
+    quick_provider = (cfg.get("quick_think_provider") or provider).lower()
+    url = cfg.get("quick_think_backend_url") or (
         backend_url if quick_provider == provider.lower() else None
     )
     try:
@@ -71,6 +74,9 @@ def _check_quick_provider(provider: str, backend_url: str | None = None) -> None
         raise typer.Exit(code=1) from None
     ensure_signed_in(quick_provider)
     ensure_api_key(quick_provider)
+
+
+_check_quick_provider = check_quick_provider
 
 
 def get_analysis_date() -> str:
@@ -112,7 +118,8 @@ def _prompt_selections(prefs: dict, flags: dict) -> dict:
         analysis_date = get_analysis_date()
 
     use_llm = bool(flags.get("use_llm", DEFAULT_CONFIG.get("use_llm", False)))
-    capital = float(flags.get("capital") or DEFAULT_CONFIG.get("strategy", {}).get("default_capital", 100_000.0))
+    raw_capital = flags.get("capital")
+    capital = float(raw_capital) if raw_capital is not None else None
 
     prefs = sanitize(prefs)
     output_language = DEFAULT_CONFIG.get("output_language", "English")

@@ -145,10 +145,15 @@ class TradingAgentsGraph:
         *,
         market_bundle: dict[str, Any] | None = None,
         is_st: bool | None = None,
-        historical_mode: bool = False,
+        historical_mode: bool | None = None,
     ) -> dict[str, Any]:
         pos_state, avail_cash, resolved_cap, rendered_port = self._resolve_portfolio_inputs(
             ticker, portfolio, capital
+        )
+        resolved_historical = (
+            (is_st is None and str(trade_date) < get_current_date())
+            if historical_mode is None
+            else bool(historical_mode)
         )
         state = self.propagator.create_initial_state(
             ticker,
@@ -160,7 +165,7 @@ class TradingAgentsGraph:
             use_llm=self.use_llm,
             market_bundle=market_bundle,
             is_st=is_st,
-            historical_mode=historical_mode,
+            historical_mode=resolved_historical,
         )
         if resolved_cap is None:
             state.pop("capital", None)
@@ -175,7 +180,7 @@ class TradingAgentsGraph:
         *,
         market_bundle: dict[str, Any] | None = None,
         is_st: bool | None = None,
-        historical_mode: bool = False,
+        historical_mode: bool | None = None,
     ) -> tuple[dict[str, Any], TradeSignal]:
         """执行 4 节点量化分析并返回 ``(final_state, TradeSignal)``。"""
         trade_date = _validate_trade_date(trade_date)
@@ -273,7 +278,7 @@ class TradingAgentsGraph:
         checkpoint_thread_id: str | None = None,
         market_bundle: dict[str, Any] | None = None,
         is_st: bool | None = None,
-        historical_mode: bool = False,
+        historical_mode: bool | None = None,
     ) -> tuple[dict[str, Any], TradeSignal]:
         init_state = self.create_run_state(
             ticker,

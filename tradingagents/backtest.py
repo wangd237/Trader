@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from tradingagents.dataflows.vendors.ashare import (
+    load_announcements,
     load_dual_ohlcv,
     load_index_ohlcv,
     resolve_index_for_ashare,
@@ -319,6 +320,7 @@ def _compute_report_metrics(
     bench_end: float | None,
     has_open_position: bool,
     is_st: bool | None,
+    open_trade_fees: float = 0.0,
 ) -> BacktestReport:
     trading_days = len(equity_curve)
     final_equity = float(equity_curve[-1]["equity"]) if equity_curve else float(initial_capital)
@@ -345,7 +347,7 @@ def _compute_report_metrics(
         max_drawdown = 0.0
 
     sharpe_ratio: float | None = None
-    if len(equities) >= 2:
+    if len(equities) >= 3:
         prev = equities[:-1]
         valid = prev > 0
         if np.all(valid):
@@ -371,7 +373,7 @@ def _compute_report_metrics(
         else None
     )
     expectancy = (sum(t.net_pnl for t in trades) / total_trades) if total_trades > 0 else None
-    total_fees = sum(t.total_fees for t in trades)
+    total_fees = sum(t.total_fees for t in trades) + float(open_trade_fees)
 
     low_sample_warning = total_trades < 15
     survivorship_bias_warning = is_st is None
@@ -558,10 +560,13 @@ def run_backtest(
             config=cfg,
             is_st=bool(is_st),
         )
+        fetcher = announcements_fetcher
+        if use_llm and fetcher is None:
+            fetcher = load_announcements
         event = assess_events(
             ticker=norm_ticker,
             trade_date=today_str,
-            fetcher=announcements_fetcher,
+            fetcher=fetcher,
             use_llm=use_llm,
             llm=llm,
             config=cfg,
@@ -599,4 +604,5 @@ def run_backtest(
         bench_end=bench_end,
         has_open_position=pos.shares > 0,
         is_st=is_st,
+        open_trade_fees=open_trade.total_fees if open_trade is not None else 0.0,
     )

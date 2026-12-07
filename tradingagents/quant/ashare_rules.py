@@ -71,7 +71,7 @@ def _to_date(value: str | date | datetime) -> date:
         return value
     if isinstance(value, str):
         try:
-            return datetime.strptime(value.strip()[:10], "%Y-%m-%d").date()
+            return datetime.strptime(value.strip(), "%Y-%m-%d").date()
         except ValueError as exc:
             raise ValueError(f"Invalid trade_date: {value!r}") from exc
     raise ValueError(f"Invalid trade_date type: {value!r}")
@@ -197,7 +197,7 @@ def hfq_to_raw(hfq_price: float, adj_factor: float) -> float:
     """Map an hfq-space price level to raw RMB rounded to 0.01."""
     hfq = _to_finite_decimal(hfq_price, "hfq_price")
     factor = _to_positive_decimal(adj_factor, "adj_factor")
-    return round_price(float(hfq) / float(factor))
+    return float((hfq / factor).quantize(_PRICE_TICK, rounding=ROUND_HALF_UP))
 
 
 def raw_to_hfq(raw_price: float, adj_factor: float) -> float:

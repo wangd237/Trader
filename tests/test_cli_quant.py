@@ -218,3 +218,113 @@ def test_cli_validation_and_portfolio_flag(tmp_path, monkeypatch):
         ["backtest", "600519.SH", "--start", "June", "--end", "2026-09-30"],
     )
     assert res_bad_date.exit_code == 1
+
+
+@pytest.mark.unit
+def test_cli_portfolio_without_capital_flag_uses_portfolio_equity(tmp_path, monkeypatch):
+    stock_df, index_df, trade_date = _mock_pullback_data()
+    monkeypatch.setattr(ashare, "load_dual_ohlcv", lambda *a, **k: stock_df)
+    monkeypatch.setattr(ashare, "load_index_ohlcv", lambda *a, **k: index_df)
+    monkeypatch.setattr(ashare, "load_announcements", lambda *a, **k: [])
+
+    portfolio_file = tmp_path / "big_port.json"
+    portfolio_file.write_text(
+        json.dumps({"cash": 500_000.0, "currency": "CNY", "positions": []}),
+        encoding="utf-8",
+    )
+
+    captured: dict[str, object] = {}
+    orig_propagate = cli_main.run_analysis
+
+    from tradingagents.graph.trading_graph import TradingAgentsGraph
+
+    real_prop = TradingAgentsGraph.propagate
+
+    def spy_propagate(self, *args, **kwargs):
+        captured["capital"] = kwargs.get("capital")
+        final_state, sig = real_prop(self, *args, **kwargs)
+        captured["signal"] = sig
+        return final_state, sig
+
+    monkeypatch.setattr(TradingAgentsGraph, "propagate", spy_propagate)
+    assert orig_propagate is not None
+
+    runner = CliRunner()
+    res = runner.invoke(
+        cli_main.app,
+        [
+            "--ticker", "600519.SH",
+            "--date", trade_date,
+            "--no-llm",
+            "--portfolio", str(portfolio_file),
+            "--no-save",
+            "--no-show",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    assert captured["capital"] is None
+    # With 500,000 RMB equity (25% cap = 125,000 RMB) vs 100,000 RMB (25% cap = 25,000 RMB)
+    assert captured["signal"].suggested_notional > 25_000.0
+
+
+@pytest.mark.unit
+def test_cli_backtest_llm_wires_llm_and_announcements_fetcher(monkeypatch):
+    captured: dict[str, object] = {}
+    sentinel_llm = object()
+
+    monkeypatch.setattr(cli_main, "check_quick_provider", lambda *a, **k: captured.setdefault("checked", True))
+    monkeypatch.setattr(
+        cli_main,
+        "create_tier_client",
+        lambda cfg, tier: type("C", (), {"get_llm": lambda self: sentinel_llm})(),
+    )
+
+    def fake_run_backtest(ticker, start, end, **kwargs):
+        captured["kwargs"] = kwargs
+        return BacktestReport(
+            ticker=ticker,
+            index_symbol="000300.SH",
+            start_date=start,
+            end_date=end,
+            initial_capital=100_000.0,
+            final_equity=100_000.0,
+            total_return=0.0,
+            max_drawdown=0.0,
+            total_trades=0,
+            winning_trades=0,
+            losing_trades=0,
+            total_fees=0.0,
+            trading_days=5,
+            trades=[
+                TradeRecord(
+                    ticker=ticker,
+                    signal_date=start,
+                    entry_date=start,
+                    exit_date=end,
+                    shares_entered=100,
+                    shares_exited=100,
+                    entry_price=10.0,
+                    exit_price=10.0,
+                    gross_pnl=0.0,
+                    net_pnl=0.0,
+                    total_fees=0.0,
+                    return_pct=0.0,
+                    holding_days=1,
+                    exit_reason="TEST",
+                    setup_type="PULLBACK",
+                )
+            ],
+        )
+
+    monkeypatch.setattr(cli_main, "run_backtest", fake_run_backtest)
+    runner = CliRunner()
+    res = runner.invoke(
+        cli_main.app,
+        ["backtest", "600519.SH", "--start", "2026-01-05", "--end", "2026-01-12", "--llm"],
+    )
+    assert res.exit_code == 0, res.output
+    assert captured.get("checked") is True
+    assert captured["kwargs"]["use_llm"] is True
+    assert captured["kwargs"]["llm"] is sentinel_llm
+    assert captured["kwargs"]["announcements_fetcher"] is cli_main.load_announcements
+    assert captured["kwargs"]["config"] is not None

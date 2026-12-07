@@ -12,12 +12,16 @@ from rich.markup import escape
 
 from cli.display import console, display_backtest_report
 from cli.run import run_analysis
+from cli.selections import check_quick_provider
 from tradingagents.backtest import run_backtest
 from tradingagents.dataflows.symbols import safe_ticker_component
+from tradingagents.dataflows.vendors.ashare import load_announcements
 from tradingagents.default_config import build_default_config
+from tradingagents.llm_clients import create_tier_client
 from tradingagents.llm_clients.openai_client import SIGNED_IN_PROVIDERS
 from tradingagents.portfolio import load_portfolio
 from tradingagents.quant.ashare_rules import classify_board
+from tradingagents.quant.models import StrategyConfig
 from tradingagents.reporting import write_backtest_report
 
 if sys.platform == "win32":  # pragma: no cover - platform dependent
@@ -49,10 +53,10 @@ def analyze(
         "--portfolio",
         help="JSON file with current holdings and cash",
     ),
-    capital: float = typer.Option(
-        100_000.0,
+    capital: float | None = typer.Option(
+        None,
         "--capital",
-        help="Account equity capital in RMB (default: 100000)",
+        help="Account equity capital in RMB (default: 100000, or derived from --portfolio when omitted)",
     ),
     checkpoint: bool | None = typer.Option(
         None,
@@ -128,13 +132,25 @@ def backtest(
         raise typer.Exit(code=1) from None
 
     cfg = build_default_config()
+    strategy_cfg = StrategyConfig.model_validate(cfg.get("strategy") or {})
+    llm_instance = None
+    fetcher = None
+    if use_llm:
+        provider = str(cfg.get("llm_provider") or "openai").lower()
+        check_quick_provider(provider, cfg.get("backend_url"), config=cfg)
+        llm_instance = create_tier_client(cfg, "quick").get_llm()
+        fetcher = load_announcements
+
     try:
         report = run_backtest(
             norm_ticker,
             start,
             end,
             initial_capital=capital,
+            config=strategy_cfg,
             use_llm=use_llm,
+            llm=llm_instance,
+            announcements_fetcher=fetcher,
             cache_dir=cfg.get("data_cache_dir"),
         )
     except Exception as exc:
