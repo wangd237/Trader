@@ -31,6 +31,10 @@ def _utc_now_iso() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _today_str() -> str:
+    return datetime.now().strftime("%Y-%m-%d")
+
+
 def next_trading_day(trade_date: str) -> str:
     """Deterministically compute the next weekday (Mon-Fri) offline."""
     day = datetime.strptime(validate_iso_date(trade_date, "trade_date"), "%Y-%m-%d").date()
@@ -252,6 +256,7 @@ def build_live_budget_state(
     *,
     price_map: Mapping[str, Decimal] | None = None,
     exclude_plan_ids: set[int] | None = None,
+    as_of_date: str | None = None,
 ) -> tuple[BudgetState, StrategyConfig, PortfolioRiskConfig]:
     acct = _require_account(conn)
     strat_cfg, risk_cfg = parse_account_configs(acct["config_json"])
@@ -286,8 +291,11 @@ def build_live_budget_state(
     exposure_notional = market_value
 
     excluded = exclude_plan_ids or set()
+    ref_day = as_of_date or _today_str()
     active_buys = conn.execute(
-        "SELECT * FROM trade_plans WHERE account_id = 1 AND status = 'ACTIVE' AND direction = 'BUY'"
+        "SELECT * FROM trade_plans WHERE account_id = 1 AND status = 'ACTIVE' "
+        "AND direction = 'BUY' AND valid_for_date >= ?",
+        (ref_day,),
     ).fetchall()
     for p in active_buys:
         if int(p["id"]) in excluded:
@@ -331,8 +339,10 @@ class PlanService:
         status: str | None = None,
         ticker: str | None = None,
         trade_date: str | None = None,
+        as_of_date: str | None = None,
         limit: int = 200,
     ) -> list[TradePlanView]:
+        self.expire_stale_plans(as_of_date or _today_str())
         sql = "SELECT * FROM trade_plans WHERE account_id = 1"
         params: list[Any] = []
         if status:
@@ -397,6 +407,16 @@ class PlanService:
         now_iso = _utc_now_iso()
 
         with closing(connect_db(self.db_path)) as conn, transaction(conn):
+            conn.execute(
+                """
+                UPDATE trade_plans
+                SET status = 'EXPIRED', updated_at = ?
+                WHERE account_id = 1
+                  AND status IN ('ACTIVE', 'BUDGET_BLOCKED')
+                  AND valid_for_date < ?
+                """,
+                (now_iso, _today_str()),
+            )
             src = conn.execute("SELECT * FROM trade_plans WHERE id = ?", (source_plan_id,)).fetchone()
             tgt = conn.execute("SELECT * FROM trade_plans WHERE id = ?", (target_plan_id,)).fetchone()
             if src is None:

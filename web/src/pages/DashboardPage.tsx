@@ -56,6 +56,20 @@ export function DashboardPage() {
   };
 
   const latest = snapshots.length > 0 ? snapshots[snapshots.length - 1] : null;
+  const estTotalEquity =
+    latest?.total_equity ??
+    (account?.cash !== undefined && account?.total_cost !== undefined
+      ? (Number(account.cash) + Number(account.total_cost)).toFixed(2)
+      : account?.cash ?? "-");
+  const estPosPct =
+    latest !== null
+      ? `${(latest.position_pct * 100).toFixed(1)}%`
+      : account?.cash !== undefined && account?.total_cost !== undefined
+        ? (() => {
+            const total = Number(account.cash) + Number(account.total_cost);
+            return total > 0 ? `${((Number(account.total_cost) / total) * 100).toFixed(1)}%` : "0.0%";
+          })()
+        : "0.0%";
   const navPoints = snapshots.map((s) => ({
     time: s.trade_date,
     value: Number(s.unit_nav),
@@ -127,12 +141,12 @@ export function DashboardPage() {
       {message && <div className="rounded bg-emerald-950/60 p-3 text-sm text-emerald-300">{message}</div>}
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-6">
-        <MetricCard label="总资产 (CNY)" value={latest?.total_equity ?? account?.cash ?? "-"} />
-        <MetricCard label="可用现金" value={account?.cash ?? "-"} />
         <MetricCard
-          label="当前仓位"
-          value={latest ? `${(latest.position_pct * 100).toFixed(1)}%` : "0.0%"}
+          label={latest ? "总资产 (CNY)" : "估算总资产 (按成本)"}
+          value={estTotalEquity}
         />
+        <MetricCard label="可用现金" value={account?.cash ?? "-"} />
+        <MetricCard label={latest ? "当前仓位" : "估算仓位 (按成本)"} value={estPosPct} />
         <MetricCard label="累计已实现盈亏" value={account?.realized_pnl_cum ?? "0.00"} />
         <MetricCard label="浮动盈亏" value={latest?.unrealized_pnl ?? "0.00"} />
         <MetricCard

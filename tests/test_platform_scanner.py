@@ -337,3 +337,41 @@ def test_single_flight_lock_stale_recovery_and_fail_closed_events(tmp_path):
         row = conn.execute("SELECT action, event_risk_level FROM signals WHERE scan_run_id = ?", (run.id,)).fetchone()
         assert row["event_risk_level"] == "UNAVAILABLE"
         assert row["action"] == "NO_TRADE"
+
+
+@pytest.mark.unit
+def test_failed_symbol_in_scan_preserves_existing_active_plan(tmp_path):
+    paths = resolve_platform_paths(explicit_dir=tmp_path / "platform_fail_keep")
+    migrate_db(paths.db_path, backups_dir=paths.backups_dir)
+
+    acct_svc = AccountService(paths.db_path)
+    acct_svc.init_account(initial_cash="100000.00", trade_date="2026-12-01")
+    WatchlistService(paths.db_path).add_item("600519.SH", industry="白酒")
+
+    stock_df, index_df = _make_ohlcv_pair(end_date="2026-12-07")
+    scanner_ok = EODScanner(
+        paths.db_path,
+        cache_dir=paths.market_cache_dir,
+        dual_ohlcv_loader=lambda sym, s, e, cache_dir=None: stock_df,
+        index_ohlcv_loader=lambda idx, s, e, cache_dir=None: index_df,
+        announcements_fetcher=lambda sym, s, e: [],
+        profile_loader=lambda sym: {"symbol": sym, "company_name": "茅台", "industry": "白酒", "is_st": False},
+        quant_evaluator=lambda ind_df, index_df=None, **kw: _draft_for("600519.SH", "2026-12-07", has_setup=True),
+    )
+    scanner_ok.run_scan(trade_date="2026-12-07", trigger_source="CLI")
+    active_before = PlanService(paths.db_path).list_plans(status="ACTIVE")
+    assert len(active_before) == 1
+
+    # Next scan fails to fetch OHLCV for 600519.SH -> existing ACTIVE plan MUST remain ACTIVE (not SUPERSEDED)
+    scanner_fail = EODScanner(
+        paths.db_path,
+        cache_dir=paths.market_cache_dir,
+        dual_ohlcv_loader=lambda *a, **k: (_ for _ in ()).throw(RuntimeError("vendor timeout")),
+        index_ohlcv_loader=lambda idx, s, e, cache_dir=None: index_df,
+        announcements_fetcher=lambda sym, s, e: [],
+    )
+    run_fail = scanner_fail.run_scan(trade_date="2026-12-07", trigger_source="CLI")
+    assert run_fail.status == "FAILED"
+    active_after = PlanService(paths.db_path).list_plans(status="ACTIVE")
+    assert len(active_after) == 1
+    assert active_after[0].id == active_before[0].id

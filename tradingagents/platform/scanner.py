@@ -56,6 +56,7 @@ from tradingagents.quant.models import (
     TradeSignal,
 )
 from tradingagents.quant.risk_gate import (
+    _evaluate_hard_gates,
     apply_risk_gate,
     evaluate_position_exit,
     scale_position_levels_for_adj_factor,
@@ -130,6 +131,7 @@ class _SymbolScanWorkResult:
     position_eval: PositionEvaluation | None = None
     scaled_position: PositionState | None = None
     holding_days_computed: int = 0
+    bar_dates: list[str] | None = None
     regime_scale: float = 1.0
     event_scale: float = 1.0
     error: str | None = None
@@ -299,6 +301,7 @@ class EODScanner:
             )
 
             # Held position: scale risk anchors for adj_factor change BEFORE exit evaluation
+            bar_dates = [pd.Timestamp(d).strftime("%Y-%m-%d") for d in ind_df["Date"]]
             if is_held and held_pos_row is not None:
                 entry_ts = pd.Timestamp(str(held_pos_row["entry_date"]))
                 bars_since = int((ind_df["Date"] > entry_ts).sum())
@@ -378,24 +381,43 @@ class EODScanner:
                     position_eval=pos_eval,
                     scaled_position=pos_state,
                     holding_days_computed=holding_days,
+                    bar_dates=bar_dates,
                 )
 
-            # Non-held watchlist symbol: Step A pure quant pre-check (gates 1-6 + setup)
+            # Non-held watchlist symbol: Step A pure quant pre-check (gates 1-6 + setup, NO fake capital cap)
             neutral_event = EventAssessment(
                 ticker=ticker,
                 trade_date=trade_date,
                 event_risk_level=EventRiskLevel.NONE,
                 summary="Not checked (no quant setup)",
             )
-            pre_sig = apply_risk_gate(
-                draft,
-                neutral_event,
-                total_equity=1_000_000.0,
-                available_cash=1_000_000.0,
-                config=strategy_cfg,
-                is_st=is_st,
+            pre_checks, _, _, pre_warnings = _evaluate_hard_gates(
+                draft, neutral_event, strategy_cfg, is_st=is_st, historical_mode=False
             )
-            if not draft.has_setup or pre_sig.action != TradeAction.BUY:
+            pre_blocking = [f"{c.rule}: {c.detail}" for c in pre_checks if not c.passed]
+            if not draft.has_setup:
+                pre_blocking.append("setup_check: No qualified Setup A/B long signal")
+            if pre_blocking:
+                pre_sig = TradeSignal(
+                    ticker=draft.ticker,
+                    trade_date=draft.trade_date,
+                    action=TradeAction.NO_TRADE,
+                    setup_type=draft.setup_type,
+                    stock_regime=draft.stock_regime,
+                    market_regime=draft.market_regime,
+                    index_symbol=draft.index_symbol,
+                    entry_ref=draft.entry_ref,
+                    entry_upper=draft.entry_upper,
+                    stop_loss=draft.stop_loss,
+                    tp1=draft.tp1,
+                    tp2=draft.tp2,
+                    rr_ratio=draft.rr_ratio,
+                    event_assessment=neutral_event,
+                    risk_checks=pre_checks,
+                    blocking_reasons=pre_blocking,
+                    warnings=pre_warnings,
+                    quant_draft=draft,
+                )
                 return _SymbolScanWorkResult(
                     ticker=ticker,
                     is_held=False,
@@ -403,6 +425,7 @@ class EODScanner:
                     event=neutral_event,
                     event_risk_label="NOT_CHECKED_NO_SETUP",
                     signal=pre_sig,
+                    bar_dates=bar_dates,
                 )
 
             # Tiered Step B: Only qualifying BUY candidates fetch announcements / LLM
@@ -415,23 +438,30 @@ class EODScanner:
                 llm_model=self._llm_model,
                 config=strategy_cfg,
             )
-            final_sig = apply_risk_gate(
-                draft,
-                event,
-                total_equity=1_000_000.0,
-                available_cash=1_000_000.0,
-                config=strategy_cfg,
-                is_st=is_st,
+            final_checks, regime_scale, event_scale, final_warnings = _evaluate_hard_gates(
+                draft, event, strategy_cfg, is_st=is_st, historical_mode=False
             )
-            regime_scale = (
-                strategy_cfg.range_regime_scale
-                if draft.market_regime.value == "RANGE"
-                else 1.0
-            )
-            event_scale = (
-                strategy_cfg.high_event_risk_scale
-                if event.event_risk_level == EventRiskLevel.HIGH
-                else 1.0
+            final_blocking = [f"{c.rule}: {c.detail}" for c in final_checks if not c.passed]
+            final_action = TradeAction.BUY if not final_blocking else TradeAction.NO_TRADE
+            final_sig = TradeSignal(
+                ticker=draft.ticker,
+                trade_date=draft.trade_date,
+                action=final_action,
+                setup_type=draft.setup_type,
+                stock_regime=draft.stock_regime,
+                market_regime=draft.market_regime,
+                index_symbol=draft.index_symbol,
+                entry_ref=draft.entry_ref,
+                entry_upper=draft.entry_upper,
+                stop_loss=draft.stop_loss,
+                tp1=draft.tp1,
+                tp2=draft.tp2,
+                rr_ratio=draft.rr_ratio,
+                event_assessment=event,
+                risk_checks=final_checks,
+                blocking_reasons=final_blocking,
+                warnings=final_warnings,
+                quant_draft=draft,
             )
             return _SymbolScanWorkResult(
                 ticker=ticker,
@@ -440,6 +470,7 @@ class EODScanner:
                 event=event,
                 event_risk_label=event.event_risk_level.value,
                 signal=final_sig,
+                bar_dates=bar_dates,
                 regime_scale=regime_scale,
                 event_scale=event_scale,
             )
@@ -570,15 +601,18 @@ class EODScanner:
                 cash_flows, fresh_execs, corp_actions = _load_ledger_rows(conn)
                 _ = replay_ledger(cash_flows, fresh_execs, corp_actions)
 
-                # Supersede old open plans for tickers in this scan before allocating new ones
+                # Supersede old open plans ONLY for tickers that succeeded in this scan
+                succeeded_tickers = {
+                    r.ticker for r in results if r.error is None and r.draft is not None and r.signal is not None
+                }
                 old_plans_by_ticker: dict[str, list[int]] = {}
-                for sym in universe:
+                for sym in sorted(succeeded_tickers):
                     old_ids = _supersede_open_plans_for_ticker(conn, ticker=sym, now_iso=finish_iso)
                     if old_ids:
                         old_plans_by_ticker[sym] = old_ids
 
                 budget, fresh_strat, fresh_risk = build_live_budget_state(
-                    conn, price_map=price_map
+                    conn, price_map=price_map, as_of_date=day
                 )
 
                 buy_candidates: list[tuple[_SymbolScanWorkResult, int]] = []
@@ -590,8 +624,80 @@ class EODScanner:
                         continue
                     succeeded += 1
 
-                    # Re-check whether ticker is actually held right now
+                    # Re-check whether ticker is actually held right now inside write lock
                     currently_held = res.ticker in fresh_pos_rows
+                    fresh_ev: PositionEvaluation | None = None
+                    fresh_scaled: PositionState | None = None
+                    fresh_holding_days = res.holding_days_computed
+                    signal_action_value = res.signal.action.value
+
+                    if currently_held:
+                        fresh_row = fresh_pos_rows[res.ticker]
+                        fresh_entry_date = str(fresh_row["entry_date"])
+                        if res.bar_dates:
+                            bars_since = sum(1 for d in res.bar_dates if d > fresh_entry_date)
+                            fresh_holding_days = max(int(fresh_row["holding_days"]), bars_since)
+                        else:
+                            fresh_holding_days = int(fresh_row["holding_days"])
+                        fresh_avail = compute_available_shares(
+                            int(fresh_row["shares"]), res.ticker, day, fresh_execs
+                        )
+                        fresh_pos_state = PositionState(
+                            ticker=res.ticker,
+                            shares=int(fresh_row["shares"]),
+                            available_shares=fresh_avail,
+                            entry_date=fresh_entry_date,
+                            entry_price=float(Decimal(str(fresh_row["avg_cost"]))),
+                            current_stop_loss=(
+                                float(Decimal(str(fresh_row["current_stop_loss"])))
+                                if fresh_row["current_stop_loss"] is not None
+                                else None
+                            ),
+                            tp1=float(Decimal(str(fresh_row["tp1"]))) if fresh_row["tp1"] is not None else None,
+                            tp2=float(Decimal(str(fresh_row["tp2"]))) if fresh_row["tp2"] is not None else None,
+                            highest_since_entry=(
+                                float(Decimal(str(fresh_row["highest_since_entry"])))
+                                if fresh_row["highest_since_entry"] is not None
+                                else None
+                            ),
+                            last_adj_factor=(
+                                float(Decimal(str(fresh_row["last_adj_factor"])))
+                                if fresh_row["last_adj_factor"] is not None
+                                else None
+                            ),
+                            holding_days=fresh_holding_days,
+                            tp1_hit=bool(fresh_row["tp1_hit"]),
+                            pending_forced_exit=bool(fresh_row["pending_forced_exit"]),
+                            stagnation_warning=bool(fresh_row["stagnation_warning"]),
+                        )
+                        if fresh_pos_state.last_adj_factor is not None:
+                            fresh_scaled = scale_position_levels_for_adj_factor(
+                                fresh_pos_state,
+                                prev_adj_factor=fresh_pos_state.last_adj_factor,
+                                curr_adj_factor=res.draft.adj_factor,
+                            )
+                        else:
+                            fresh_scaled = fresh_pos_state.model_copy(
+                                update={"last_adj_factor": res.draft.adj_factor}
+                            )
+                        ev_level = (
+                            res.event.event_risk_level
+                            if res.event is not None
+                            else EventRiskLevel.NONE
+                        )
+                        fresh_ev = evaluate_position_exit(
+                            fresh_scaled,
+                            raw_close=res.draft.raw_close,
+                            raw_high=res.draft.raw_high,
+                            raw_low=res.draft.raw_low,
+                            stock_regime=res.draft.stock_regime,
+                            event_risk_level=ev_level,
+                            atr14_raw=res.draft.atr14_raw,
+                            config=fresh_strat,
+                            intraday_mode=False,
+                        )
+                        signal_action_value = fresh_ev.action.value
+
                     engine_kind = "POSITION" if currently_held else "ENTRY"
                     payload = {
                         "regime_scale": res.regime_scale,
@@ -611,7 +717,7 @@ class EODScanner:
                             res.ticker,
                             day,
                             engine_kind,
-                            res.signal.action.value,
+                            signal_action_value,
                             res.draft.setup_type,
                             float(res.draft.score),
                             res.draft.rr_ratio,
@@ -627,16 +733,16 @@ class EODScanner:
                     )
                     signal_id = int(sig_cur.lastrowid)
 
-                    if currently_held and res.position_eval is not None and res.scaled_position is not None:
-                        ev = res.position_eval
+                    if currently_held and fresh_ev is not None and fresh_scaled is not None:
+                        ev = fresh_ev
                         # Persist updated trailing stop / adj_factor / stagnation_warning
                         # NOTE: do NOT set tp1_hit=1 here on REDUCE plan generation; wait for execution!
                         new_stop = (
                             str(quantize_2dp(ev.new_stop_loss))
                             if ev.action == TradeAction.HOLD and ev.new_stop_loss is not None
                             else (
-                                str(quantize_2dp(res.scaled_position.current_stop_loss))
-                                if res.scaled_position.current_stop_loss is not None
+                                str(quantize_2dp(fresh_scaled.current_stop_loss))
+                                if fresh_scaled.current_stop_loss is not None
                                 else None
                             )
                         )
@@ -646,13 +752,13 @@ class EODScanner:
                             else None
                         )
                         new_tp1 = (
-                            str(quantize_2dp(res.scaled_position.tp1))
-                            if res.scaled_position.tp1 is not None
+                            str(quantize_2dp(fresh_scaled.tp1))
+                            if fresh_scaled.tp1 is not None
                             else None
                         )
                         new_tp2 = (
-                            str(quantize_2dp(res.scaled_position.tp2))
-                            if res.scaled_position.tp2 is not None
+                            str(quantize_2dp(fresh_scaled.tp2))
+                            if fresh_scaled.tp2 is not None
                             else None
                         )
                         conn.execute(
@@ -669,7 +775,7 @@ class EODScanner:
                                 new_tp2,
                                 new_highest,
                                 str(res.draft.adj_factor),
-                                res.holding_days_computed,
+                                fresh_holding_days,
                                 1 if ev.stagnation_warning else 0,
                                 finish_iso,
                                 res.ticker,
@@ -779,6 +885,12 @@ class EODScanner:
                     final_status = "PARTIAL"
                 else:
                     final_status = "COMPLETED"
+
+                missing_held_prices = sorted(t for t in fresh_pos_rows if t not in price_map)
+                if missing_held_prices:
+                    warnings_summary.append(
+                        f"Skipped equity_snapshot for {day}: missing mark prices for held ticker(s) {missing_held_prices}"
+                    )
 
                 summary_payload = {
                     "active_plans": active_plans_count,

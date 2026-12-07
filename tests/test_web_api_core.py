@@ -136,6 +136,10 @@ def test_core_api_account_positions_executions_corp_actions_watchlist_and_backup
         assert len(pos_list) == 1
         assert pos_list[0]["available_shares"] == 200
 
+        # Invalid as_of date must return 422 (Fail-Fast, never swallowed as 200 [])
+        r_bad_date = client.get("/api/v1/positions", params={"as_of": "not-a-date"})
+        assert r_bad_date.status_code == 422
+
         r_risk = client.patch(
             "/api/v1/positions/600519.SH/risk-levels",
             json={"current_stop_loss": "19.20"},

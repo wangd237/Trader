@@ -5,6 +5,7 @@ import {
   CorporateActionRecord,
   ExecutionRecord,
   PositionView,
+  TradePlanView,
 } from "../api/client";
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
@@ -14,10 +15,18 @@ export function PositionsPage() {
   const [executions, setExecutions] = useState<ExecutionRecord[]>([]);
   const [cashFlows, setCashFlows] = useState<CashFlowRecord[]>([]);
   const [corpActions, setCorpActions] = useState<CorporateActionRecord[]>([]);
+  const [activePlans, setActivePlans] = useState<TradePlanView[]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  // Risk-level inline edit
+  const [editRiskTicker, setEditRiskTicker] = useState<string | null>(null);
+  const [editStop, setEditStop] = useState("");
+  const [editTp1, setEditTp1] = useState("");
+  const [editTp2, setEditTp2] = useState("");
+
   // Execution form state
+  const [planId, setPlanId] = useState<string>("");
   const [ticker, setTicker] = useState("600519.SH");
   const [direction, setDirection] = useState<"BUY" | "SELL">("BUY");
   const [shares, setShares] = useState("100");
@@ -46,16 +55,18 @@ export function PositionsPage() {
   const load = async () => {
     setError("");
     try {
-      const [pos, ex, cf, ca] = await Promise.all([
+      const [pos, ex, cf, ca, plans] = await Promise.all([
         api.listPositions(),
         api.listExecutions(),
         api.listCashFlows(),
         api.listCorporateActions(),
+        api.listPlans("ACTIVE"),
       ]);
       setPositions(pos);
       setExecutions(ex);
       setCashFlows(cf);
       setCorpActions(ca);
+      setActivePlans(plans);
     } catch (e) {
       setError((e as { message?: string }).message ?? "加载持仓与流水失败");
     }
@@ -83,6 +94,57 @@ export function PositionsPage() {
     }
   };
 
+  const handleSelectPlan = (selectedId: string) => {
+    setPlanId(selectedId);
+    const matched = activePlans.find((p) => String(p.id) === selectedId);
+    if (!matched) return;
+    setTicker(matched.ticker);
+    setDirection(matched.direction === "BUY" ? "BUY" : "SELL");
+    if (matched.suggested_shares > 0) setShares(String(matched.suggested_shares));
+    if (matched.entry_ref) setPrice(matched.entry_ref);
+    if (matched.stop_loss) setStopLoss(matched.stop_loss);
+    if (matched.tp1) setTp1(matched.tp1);
+    if (matched.tp2) setTp2(matched.tp2);
+  };
+
+  const handleSaveRisk = async (sym: string) => {
+    setError("");
+    try {
+      await api.patchRiskLevels(sym, {
+        current_stop_loss: editStop || undefined,
+        tp1: editTp1 || undefined,
+        tp2: editTp2 || undefined,
+      });
+      setEditRiskTicker(null);
+      setNotice(`已更新 ${sym} 的风控价位`);
+      await load();
+    } catch (err) {
+      setError((err as { message?: string }).message ?? "更新风控价位失败");
+    }
+  };
+
+  const handleVoidCashFlow = async (id: number) => {
+    setError("");
+    try {
+      await api.voidCashFlow(id, "用户手工撤销");
+      setNotice(`已作废资金流水 #${id}`);
+      await load();
+    } catch (err) {
+      setError((err as { message?: string }).message ?? "作废资金流水失败");
+    }
+  };
+
+  const handleVoidCorpAction = async (id: number) => {
+    setError("");
+    try {
+      await api.voidCorporateAction(id, "用户手工撤销");
+      setNotice(`已作废公司行为 #${id}`);
+      await load();
+    } catch (err) {
+      setError((err as { message?: string }).message ?? "作废公司行为失败");
+    }
+  };
+
   const handleRecordExec = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
@@ -96,11 +158,13 @@ export function PositionsPage() {
         trade_date: tradeDate,
         commission,
         stamp_duty: stampDuty,
+        plan_id: planId ? Number(planId) : null,
         init_stop_loss: stopLoss || null,
         init_tp1: tp1 || null,
         init_tp2: tp2 || null,
         note,
       });
+      setPlanId("");
       setNotice("成交已录入并完成账本重放");
       await load();
     } catch (err) {
@@ -169,42 +233,103 @@ export function PositionsPage() {
                 <th>TP1 / TP2</th>
                 <th>持仓天数</th>
                 <th>状态</th>
+                <th>风控操作</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
               {positions.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-4 text-center text-slate-500">
+                  <td colSpan={8} className="py-4 text-center text-slate-500">
                     当前无持仓
                   </td>
                 </tr>
               ) : (
-                positions.map((p) => (
-                  <tr key={p.ticker}>
-                    <td className="py-2 font-mono font-semibold text-white">{p.ticker}</td>
-                    <td className="font-mono">
-                      {p.shares} / <span className="text-emerald-400">{p.available_shares}</span>
-                    </td>
-                    <td className="font-mono">{p.avg_cost}</td>
-                    <td className="font-mono text-amber-300">{p.current_stop_loss ?? "-"}</td>
-                    <td className="font-mono">
-                      {p.tp1 ?? "-"} / {p.tp2 ?? "-"}
-                    </td>
-                    <td>{p.holding_days}d</td>
-                    <td className="space-x-1">
-                      {p.tp1_hit && (
-                        <span className="rounded bg-emerald-900 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                          TP1已减半
-                        </span>
-                      )}
-                      {p.stagnation_warning && (
-                        <span className="rounded bg-amber-900 px-1.5 py-0.5 text-[10px] text-amber-200">
-                          低效持仓重估
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                positions.map((p) => {
+                  const editing = editRiskTicker === p.ticker;
+                  return (
+                    <tr key={p.ticker}>
+                      <td className="py-2 font-mono font-semibold text-white">{p.ticker}</td>
+                      <td className="font-mono">
+                        {p.shares} / <span className="text-emerald-400">{p.available_shares}</span>
+                      </td>
+                      <td className="font-mono">{p.avg_cost}</td>
+                      <td className="font-mono text-amber-300">
+                        {editing ? (
+                          <input
+                            value={editStop}
+                            onChange={(e) => setEditStop(e.target.value)}
+                            className="w-20 rounded border border-slate-700 bg-slate-950 px-1 py-0.5 text-white"
+                          />
+                        ) : (
+                          p.current_stop_loss ?? "-"
+                        )}
+                      </td>
+                      <td className="font-mono">
+                        {editing ? (
+                          <span className="flex gap-1">
+                            <input
+                              value={editTp1}
+                              onChange={(e) => setEditTp1(e.target.value)}
+                              placeholder="TP1"
+                              className="w-16 rounded border border-slate-700 bg-slate-950 px-1 py-0.5 text-white"
+                            />
+                            <input
+                              value={editTp2}
+                              onChange={(e) => setEditTp2(e.target.value)}
+                              placeholder="TP2"
+                              className="w-16 rounded border border-slate-700 bg-slate-950 px-1 py-0.5 text-white"
+                            />
+                          </span>
+                        ) : (
+                          `${p.tp1 ?? "-"} / ${p.tp2 ?? "-"}`
+                        )}
+                      </td>
+                      <td>{p.holding_days}d</td>
+                      <td className="space-x-1">
+                        {p.tp1_hit && (
+                          <span className="rounded bg-emerald-900 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                            TP1已减半
+                          </span>
+                        )}
+                        {p.stagnation_warning && (
+                          <span className="rounded bg-amber-900 px-1.5 py-0.5 text-[10px] text-amber-200">
+                            低效持仓重估
+                          </span>
+                        )}
+                      </td>
+                      <td className="space-x-2">
+                        {editing ? (
+                          <>
+                            <button
+                              onClick={() => void handleSaveRisk(p.ticker)}
+                              className="text-emerald-400 hover:underline"
+                            >
+                              保存
+                            </button>
+                            <button
+                              onClick={() => setEditRiskTicker(null)}
+                              className="text-slate-400 hover:underline"
+                            >
+                              取消
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            onClick={() => {
+                              setEditRiskTicker(p.ticker);
+                              setEditStop(p.current_stop_loss ?? "");
+                              setEditTp1(p.tp1 ?? "");
+                              setEditTp2(p.tp2 ?? "");
+                            }}
+                            className="text-sky-400 hover:underline"
+                          >
+                            调止损/止盈
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -224,6 +349,18 @@ export function PositionsPage() {
           </button>
         </div>
         <form onSubmit={handleRecordExec} className="grid grid-cols-2 gap-3 text-xs md:grid-cols-4">
+          <select
+            value={planId}
+            onChange={(e) => handleSelectPlan(e.target.value)}
+            className="col-span-2 rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-white md:col-span-4"
+          >
+            <option value="">不关联交易计划（纯手工录单）</option>
+            {activePlans.map((pl) => (
+              <option key={pl.id} value={pl.id}>
+                关联计划 #{pl.id} · {pl.ticker} · {pl.direction} · 建议 {pl.suggested_shares} 股 (止损 {pl.stop_loss ?? "-"})
+              </option>
+            ))}
+          </select>
           <input value={ticker} onChange={(e) => setTicker(e.target.value)} placeholder="标的代码" className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-white" required />
           <select value={direction} onChange={(e) => setDirection(e.target.value as "BUY" | "SELL")} className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-white">
             <option value="BUY">BUY 买入</option>
@@ -307,9 +444,16 @@ export function PositionsPage() {
           </form>
           <div className="max-h-40 space-y-1 overflow-y-auto text-xs">
             {cashFlows.map((cf) => (
-              <div key={cf.id} className={`flex justify-between ${cf.is_voided ? "text-slate-500 line-through" : "text-slate-300"}`}>
+              <div key={cf.id} className={`flex items-center justify-between ${cf.is_voided ? "text-slate-500 line-through" : "text-slate-300"}`}>
                 <span>{cf.trade_date} {cf.flow_type}</span>
-                <span className="font-mono">{cf.amount}</span>
+                <span className="flex items-center gap-2 font-mono">
+                  {cf.amount}
+                  {!cf.is_voided && cf.flow_type !== "INITIAL_DEPOSIT" && (
+                    <button onClick={() => void handleVoidCashFlow(cf.id)} className="text-red-400 hover:underline">
+                      作废
+                    </button>
+                  )}
+                </span>
               </div>
             ))}
           </div>
@@ -334,9 +478,16 @@ export function PositionsPage() {
           </form>
           <div className="max-h-40 space-y-1 overflow-y-auto text-xs">
             {corpActions.map((ca) => (
-              <div key={ca.id} className={`flex justify-between ${ca.is_voided ? "text-slate-500 line-through" : "text-slate-300"}`}>
+              <div key={ca.id} className={`flex items-center justify-between ${ca.is_voided ? "text-slate-500 line-through" : "text-slate-300"}`}>
                 <span>{ca.ex_date} {ca.ticker} {ca.action_type}</span>
-                <span className="font-mono">现金 {ca.cash_amount} / 股数 {ca.share_delta}</span>
+                <span className="flex items-center gap-2 font-mono">
+                  现金 {ca.cash_amount} / 股数 {ca.share_delta}
+                  {!ca.is_voided && (
+                    <button onClick={() => void handleVoidCorpAction(ca.id)} className="text-red-400 hover:underline">
+                      作废
+                    </button>
+                  )}
+                </span>
               </div>
             ))}
           </div>

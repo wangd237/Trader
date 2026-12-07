@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from tradingagents.platform.account_service import AccountNotInitializedError
 from tradingagents.platform.ledger import LedgerValidationError
 from tradingagents.platform.web.deps import get_account_service, serialize_dataclass
 from tradingagents.quant.models import PortfolioRiskConfig, StrategyConfig
@@ -43,8 +44,10 @@ def get_account(request: Request) -> dict[str, Any]:
     svc = get_account_service(request)
     try:
         summary = svc.get_account_summary()
-    except ValueError:
+    except AccountNotInitializedError:
         return {"initialized": False}
+    except LedgerValidationError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from None
     data = serialize_dataclass(summary)
     data["initialized"] = True
     return data
@@ -106,7 +109,7 @@ def get_equity_curve(request: Request) -> list[dict[str, Any]]:
     svc = get_account_service(request)
     try:
         snaps = svc.list_equity_snapshots()
-    except ValueError:
+    except AccountNotInitializedError:
         return []
     return [serialize_dataclass(s) for s in snaps]
 
@@ -116,7 +119,7 @@ def list_cash_flows(request: Request, include_voided: bool = True) -> list[dict[
     svc = get_account_service(request)
     try:
         svc.get_account_summary()
-    except ValueError:
+    except AccountNotInitializedError:
         return []
     return [serialize_dataclass(cf) for cf in svc.list_cash_flows(include_voided=include_voided)]
 

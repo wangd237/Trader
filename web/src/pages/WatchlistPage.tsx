@@ -18,6 +18,11 @@ export function WatchlistPage({ onSelectTicker }: WatchlistPageProps) {
   const [scanDate, setScanDate] = useState(todayIso());
   const [useLlm, setUseLlm] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [editingTicker, setEditingTicker] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editGroup, setEditGroup] = useState("");
+  const [editIndustry, setEditIndustry] = useState("");
+  const [editNotes, setEditNotes] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -66,6 +71,31 @@ export function WatchlistPage({ onSelectTicker }: WatchlistPageProps) {
       await load();
     } catch (err) {
       setError((err as { message?: string }).message ?? "移除失败");
+    }
+  };
+
+  const startEdit = (item: WatchlistItem) => {
+    setEditingTicker(item.ticker);
+    setEditName(item.name);
+    setEditGroup(item.group_name);
+    setEditIndustry(item.industry);
+    setEditNotes(item.notes);
+  };
+
+  const handleSaveEdit = async (sym: string) => {
+    setError("");
+    try {
+      await api.updateWatchlist(sym, {
+        name: editName,
+        group_name: editGroup,
+        industry: editIndustry,
+        notes: editNotes,
+      });
+      setEditingTicker(null);
+      setNotice(`已更新 ${sym} 的自选池信息`);
+      await load();
+    } catch (err) {
+      setError((err as { message?: string }).message ?? "更新失败");
     }
   };
 
@@ -158,27 +188,88 @@ export function WatchlistPage({ onSelectTicker }: WatchlistPageProps) {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800/70">
-            {items.map((item) => (
-              <tr key={item.ticker}>
-                <td className="py-2 font-mono font-semibold text-white">
-                  <button
-                    onClick={() => onSelectTicker?.(item.ticker)}
-                    className="hover:text-emerald-400 hover:underline"
-                  >
-                    {item.ticker}
-                  </button>
-                </td>
-                <td>{item.name || "-"}</td>
-                <td>{item.board}</td>
-                <td>{item.group_name}</td>
-                <td>{item.industry}</td>
-                <td>
-                  <button onClick={() => void handleRemove(item.ticker)} className="text-red-400 hover:underline">
-                    移除
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {items.map((item) => {
+              const isEditing = editingTicker === item.ticker;
+              return (
+                <tr key={item.ticker}>
+                  <td className="py-2 font-mono font-semibold text-white">
+                    <button
+                      onClick={() => onSelectTicker?.(item.ticker)}
+                      className="hover:text-emerald-400 hover:underline"
+                    >
+                      {item.ticker}
+                    </button>
+                  </td>
+                  <td>
+                    {isEditing ? (
+                      <input
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
+                        className="w-24 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-white"
+                      />
+                    ) : (
+                      item.name || "-"
+                    )}
+                  </td>
+                  <td>{item.board}</td>
+                  <td>
+                    {isEditing ? (
+                      <input
+                        value={editGroup}
+                        onChange={(e) => setEditGroup(e.target.value)}
+                        className="w-24 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-white"
+                      />
+                    ) : (
+                      item.group_name
+                    )}
+                  </td>
+                  <td>
+                    {isEditing ? (
+                      <input
+                        value={editIndustry}
+                        onChange={(e) => setEditIndustry(e.target.value)}
+                        className="w-24 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-white"
+                      />
+                    ) : (
+                      item.industry
+                    )}
+                  </td>
+                  <td className="space-x-2">
+                    {isEditing ? (
+                      <>
+                        <button
+                          onClick={() => void handleSaveEdit(item.ticker)}
+                          className="text-emerald-400 hover:underline"
+                        >
+                          保存
+                        </button>
+                        <button
+                          onClick={() => setEditingTicker(null)}
+                          className="text-slate-400 hover:underline"
+                        >
+                          取消
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          onClick={() => startEdit(item)}
+                          className="text-sky-400 hover:underline"
+                        >
+                          编辑
+                        </button>
+                        <button
+                          onClick={() => void handleRemove(item.ticker)}
+                          className="text-red-400 hover:underline"
+                        >
+                          移除
+                        </button>
+                      </>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

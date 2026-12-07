@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from tradingagents.platform.account_service import AccountNotInitializedError
 from tradingagents.platform.ledger import LedgerValidationError
 from tradingagents.platform.web.deps import get_account_service, serialize_dataclass
 
@@ -57,8 +58,10 @@ def list_positions(request: Request, as_of: str | None = None) -> list[dict[str,
     svc = get_account_service(request)
     try:
         items = svc.list_positions(as_of_date=as_of)
-    except ValueError:
+    except AccountNotInitializedError:
         return []
+    except (LedgerValidationError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     return [serialize_dataclass(p) for p in items]
 
 
@@ -90,7 +93,7 @@ def list_executions(
     svc = get_account_service(request)
     try:
         svc.get_account_summary()
-    except ValueError:
+    except AccountNotInitializedError:
         return []
     return [
         serialize_dataclass(e)
@@ -144,7 +147,7 @@ def list_corporate_actions(request: Request, include_voided: bool = True) -> lis
     svc = get_account_service(request)
     try:
         svc.get_account_summary()
-    except ValueError:
+    except AccountNotInitializedError:
         return []
     return [
         serialize_dataclass(ca)

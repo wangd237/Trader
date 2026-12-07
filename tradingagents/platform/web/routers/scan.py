@@ -28,9 +28,14 @@ def _build_scanner(request: Request, *, use_llm: bool) -> EODScanner:
     llm_instance = None
     llm_model = "default"
     if use_llm:
-        cfg = build_default_config()
-        llm_instance = create_tier_client(cfg, "quick").get_llm()
-        llm_model = str(cfg.get("quick_think_llm") or "default")
+        try:
+            cfg = build_default_config()
+            llm_instance = create_tier_client(cfg, "quick").get_llm()
+            llm_model = str(cfg.get("quick_think_llm") or "default")
+        except Exception:
+            # Fail-Closed: leave llm=None so AnnouncementStore emits EventRiskLevel.UNAVAILABLE
+            llm_instance = None
+            llm_model = "unavailable"
     return EODScanner(
         paths.db_path,
         cache_dir=paths.market_cache_dir,

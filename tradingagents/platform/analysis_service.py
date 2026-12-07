@@ -1,6 +1,7 @@
 """Stock K-line/indicator analysis, manual Fail-Closed LLM screening, and ATR stop estimator."""
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime, timedelta
@@ -137,7 +138,10 @@ class AnalysisService:
         tail = ind_df.tail(max(20, int(lookback_bars)))
         candles: list[dict[str, Any]] = []
         for _, r in tail.iterrows():
-            adj = float(r["AdjFactor"]) if pd.notna(r["AdjFactor"]) and float(r["AdjFactor"]) > 0 else 1.0
+            raw_adj = r["AdjFactor"]
+            if pd.isna(raw_adj) or not math.isfinite(float(raw_adj)) or float(raw_adj) <= 0:
+                raise ValueError(f"Invalid AdjFactor for {norm_ticker}: {raw_adj!r}")
+            adj = float(raw_adj)
             ma10 = _safe_float(r["MA10"] / adj) if "MA10" in r and pd.notna(r["MA10"]) else None
             ma20 = _safe_float(r["MA20"] / adj) if "MA20" in r and pd.notna(r["MA20"]) else None
             ma60 = _safe_float(r["MA60"] / adj) if "MA60" in r and pd.notna(r["MA60"]) else None
@@ -233,8 +237,8 @@ class AnalysisService:
         norm_ticker = ticker.strip().upper()
         classify_board(norm_ticker)
         day = validate_iso_date(trade_date, "trade_date")
-        if entry_price <= 0:
-            raise ValueError("entry_price must be > 0")
+        if not math.isfinite(entry_price) or entry_price <= 0:
+            raise ValueError("entry_price must be a finite positive number")
         cfg = config or StrategyConfig()
 
         start = (datetime.strptime(day, "%Y-%m-%d") - timedelta(days=90)).strftime("%Y-%m-%d")

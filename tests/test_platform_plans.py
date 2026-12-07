@@ -131,3 +131,8 @@ def test_plan_swap_success_and_atomic_rollback_on_budget_failure(tmp_path):
     # Cancel plan B
     cancelled_b = svc.cancel_plan(plan_b, reason="放弃入场")
     assert cancelled_b.status == "CANCELLED"
+
+    # Past-valid_for_date plans auto-expire on list_plans
+    expired_list = svc.list_plans(as_of_date="2026-12-10")
+    plan_c_after = next(p for p in expired_list if p.id == plan_c)
+    assert plan_c_after.status == "EXPIRED"

@@ -651,6 +651,10 @@ def run_backtest(
         else:
             if signal.action == TradeAction.SELL:
                 pending_sell_signal = True
+            elif signal.action == TradeAction.REDUCE:
+                # T+0 intraday spike above TP1 cannot sell today; preserve new high without setting tp1_hit
+                cur_high = pos.highest_since_entry if pos.highest_since_entry is not None else bar_high
+                pos = pos.model_copy(update={"highest_since_entry": max(cur_high, bar_high)})
             elif signal.action == TradeAction.HOLD and signal.updated_position is not None:
                 pos = signal.updated_position
                 if pos.stagnation_warning:

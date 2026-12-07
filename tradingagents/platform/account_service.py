@@ -30,6 +30,10 @@ from tradingagents.quant.ashare_rules import classify_board
 from tradingagents.quant.models import PortfolioRiskConfig, StrategyConfig
 
 
+class AccountNotInitializedError(ValueError):
+    """Raised when an operation requires an initialized account (id=1) that does not exist yet."""
+
+
 def _utc_now_iso() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -214,12 +218,15 @@ def _sync_plan_status(conn: sqlite3.Connection, plan_id: int, *, now_iso: str) -
     )
     suggested = int(plan["suggested_shares"])
     if executed_shares <= 0:
-        conflict = conn.execute(
-            "SELECT id FROM trade_plans WHERE account_id = ? AND ticker = ? "
-            "AND status IN ('ACTIVE', 'BUDGET_BLOCKED') AND id != ?",
-            (plan["account_id"], plan["ticker"], plan_id),
-        ).fetchone()
-        new_status = "SUPERSEDED" if conflict is not None else "ACTIVE"
+        if str(plan["valid_for_date"]) < _today_str():
+            new_status = "EXPIRED"
+        else:
+            conflict = conn.execute(
+                "SELECT id FROM trade_plans WHERE account_id = ? AND ticker = ? "
+                "AND status IN ('ACTIVE', 'BUDGET_BLOCKED') AND id != ?",
+                (plan["account_id"], plan["ticker"], plan_id),
+            ).fetchone()
+            new_status = "SUPERSEDED" if conflict is not None else "ACTIVE"
     elif suggested > 0 and executed_shares >= suggested:
         new_status = "EXECUTED"
     else:
@@ -361,7 +368,7 @@ def _replay_and_sync_positions(
 def _require_account(conn: sqlite3.Connection) -> sqlite3.Row:
     row = conn.execute("SELECT * FROM accounts WHERE id = 1").fetchone()
     if row is None:
-        raise ValueError("Account has not been initialized yet. Run account init first.")
+        raise AccountNotInitializedError("Account has not been initialized yet. Run account init first.")
     return row
 
 

@@ -3,6 +3,7 @@ import { api, TradePlanView } from "../api/client";
 
 export function PlansPage() {
   const [plans, setPlans] = useState<TradePlanView[]>([]);
+  const [activeBuys, setActiveBuys] = useState<TradePlanView[]>([]);
   const [statusFilter, setStatusFilter] = useState("");
   const [swapSourceId, setSwapSourceId] = useState<string>("");
   const [error, setError] = useState("");
@@ -11,8 +12,12 @@ export function PlansPage() {
   const load = async () => {
     setError("");
     try {
-      const list = await api.listPlans(statusFilter || undefined);
+      const [list, activeList] = await Promise.all([
+        api.listPlans(statusFilter || undefined),
+        api.listPlans("ACTIVE"),
+      ]);
       setPlans(list);
+      setActiveBuys(activeList.filter((p) => p.direction === "BUY"));
     } catch (e) {
       setError((e as { message?: string }).message ?? "加载交易计划失败");
     }
@@ -21,8 +26,6 @@ export function PlansPage() {
   useEffect(() => {
     void load();
   }, [statusFilter]);
-
-  const activeBuys = plans.filter((p) => p.status === "ACTIVE" && p.direction === "BUY");
 
   const handleCancel = async (id: number) => {
     setError("");
