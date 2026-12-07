@@ -13,7 +13,16 @@ from fastapi.staticfiles import StaticFiles
 from tradingagents.platform.db import migrate_db
 from tradingagents.platform.paths import resolve_platform_paths
 from tradingagents.platform.scanner import cleanup_stale_scans
-from tradingagents.platform.web.routers import account, positions, system, watchlist
+from tradingagents.platform.web.routers import (
+    account,
+    analysis,
+    backtest,
+    plans,
+    positions,
+    scan,
+    system,
+    watchlist,
+)
 
 _DEFAULT_STATIC_DIR = Path(__file__).resolve().parents[3] / "web" / "dist"
 
@@ -23,6 +32,9 @@ def create_app(
     data_dir: str | Path | None = None,
     static_dir: str | Path | None = None,
     profile_loader: Any = None,
+    scanner_factory: Any = None,
+    analysis_service_factory: Any = None,
+    backtest_data_loader: Any = None,
 ) -> FastAPI:
     """Create the local Trader personal platform FastAPI application."""
     resolved_static = Path(static_dir) if static_dir is not None else _DEFAULT_STATIC_DIR
@@ -35,6 +47,9 @@ def create_app(
         app.state.paths = paths
         app.state.static_dir = resolved_static
         app.state.profile_loader = profile_loader
+        app.state.scanner_factory = scanner_factory
+        app.state.analysis_service_factory = analysis_service_factory
+        app.state.backtest_data_loader = backtest_data_loader
         yield
 
     app = FastAPI(
@@ -44,10 +59,17 @@ def create_app(
     )
     app.state.static_dir = resolved_static
     app.state.profile_loader = profile_loader
+    app.state.scanner_factory = scanner_factory
+    app.state.analysis_service_factory = analysis_service_factory
+    app.state.backtest_data_loader = backtest_data_loader
 
     app.include_router(account.router)
     app.include_router(positions.router)
     app.include_router(watchlist.router)
+    app.include_router(scan.router)
+    app.include_router(plans.router)
+    app.include_router(analysis.router)
+    app.include_router(backtest.router)
     app.include_router(system.router)
 
     index_file = resolved_static / "index.html"
