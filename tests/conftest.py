@@ -20,8 +20,9 @@ def _blank_settings_overlay():
     for filename in (".env", ".env.enterprise"):
         names |= set(dotenv_values(find_dotenv(filename, usecwd=True)))
     for name in names:
-        if name.startswith("TRADINGAGENTS_"):
+        if name.startswith("TRADINGAGENTS_") or name == "TRADER_DATA_DIR":
             os.environ[name] = ""
+    os.environ["TRADER_DATA_DIR"] = ""
 
 
 _blank_settings_overlay()

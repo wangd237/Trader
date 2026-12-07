@@ -1,6 +1,7 @@
 """Typer CLI entry point for Trader A-share quantitative signal and backtest."""
 from __future__ import annotations
 
+import sqlite3
 import sys
 from datetime import datetime
 from enum import StrEnum
@@ -19,6 +20,8 @@ from tradingagents.dataflows.vendors.ashare import load_announcements
 from tradingagents.default_config import build_default_config
 from tradingagents.llm_clients import create_tier_client
 from tradingagents.llm_clients.openai_client import SIGNED_IN_PROVIDERS
+from tradingagents.platform.db import backup_db, restore_db
+from tradingagents.platform.paths import ConfigurationError, resolve_platform_paths
 from tradingagents.portfolio import load_portfolio
 from tradingagents.quant.ashare_rules import classify_board
 from tradingagents.quant.models import StrategyConfig
@@ -197,6 +200,40 @@ def logout(plan: Annotated[Plan, typer.Argument(help="The plan to sign out of")]
         )
     else:
         console.print("Not signed in to ChatGPT.")
+
+
+db_app = typer.Typer(name="db", help="Manage platform SQLite backups and offline restore.")
+app.add_typer(db_app, name="db")
+
+
+@db_app.command("backup")
+def db_backup(
+    data_dir: str | None = typer.Option(None, "--data-dir", help="Override TRADER_DATA_DIR"),
+    tag: str | None = typer.Option(None, "--tag", help="Optional backup tag"),
+):
+    """Create an online SQLite backup and verify integrity."""
+    try:
+        paths = resolve_platform_paths(explicit_dir=data_dir)
+        backup_path = backup_db(paths.db_path, paths.backups_dir, tag=tag)
+    except (ConfigurationError, FileNotFoundError, ValueError, sqlite3.Error, OSError) as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]", soft_wrap=True)
+        raise typer.Exit(code=1) from None
+    console.print(f"[green]✓ Backup created and verified:[/green] {backup_path}", soft_wrap=True)
+
+
+@db_app.command("restore")
+def db_restore(
+    backup_file: Annotated[Path, typer.Argument(help="Backup .db file to restore from")],
+    data_dir: str | None = typer.Option(None, "--data-dir", help="Override TRADER_DATA_DIR"),
+):
+    """Offline restore from a verified backup file (never run while Web server is active)."""
+    try:
+        paths = resolve_platform_paths(explicit_dir=data_dir)
+        restored = restore_db(backup_file, paths.db_path)
+    except (ConfigurationError, FileNotFoundError, ValueError, sqlite3.Error, OSError) as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]", soft_wrap=True)
+        raise typer.Exit(code=1) from None
+    console.print(f"[green]✓ Database restored and verified:[/green] {restored}", soft_wrap=True)
 
 
 if __name__ == "__main__":
