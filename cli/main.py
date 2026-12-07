@@ -20,7 +20,8 @@ from tradingagents.dataflows.vendors.ashare import load_announcements
 from tradingagents.default_config import build_default_config
 from tradingagents.llm_clients import create_tier_client
 from tradingagents.llm_clients.openai_client import SIGNED_IN_PROVIDERS
-from tradingagents.platform.db import backup_db, restore_db
+from tradingagents.platform.account_service import AccountService
+from tradingagents.platform.db import backup_db, migrate_db, restore_db
 from tradingagents.platform.paths import ConfigurationError, resolve_platform_paths
 from tradingagents.portfolio import load_portfolio
 from tradingagents.quant.ashare_rules import classify_board
@@ -234,6 +235,189 @@ def db_restore(
         console.print(f"[red]{escape(str(exc))}[/red]", soft_wrap=True)
         raise typer.Exit(code=1) from None
     console.print(f"[green]✓ Database restored and verified:[/green] {restored}", soft_wrap=True)
+
+
+account_app = typer.Typer(name="account", help="Manage the real trading account ledger and positions.")
+app.add_typer(account_app, name="account")
+
+
+def _open_account_service(data_dir: str | None) -> AccountService:
+    paths = resolve_platform_paths(explicit_dir=data_dir)
+    migrate_db(paths.db_path, backups_dir=paths.backups_dir)
+    return AccountService(paths.db_path)
+
+
+@account_app.command("init")
+def account_init(
+    cash: str = typer.Option(..., "--cash", help="Initial cash deposit in CNY"),
+    name: str = typer.Option("默认实盘账户", "--name", help="Account display name"),
+    date: str | None = typer.Option(None, "--date", help="Initial deposit date YYYY-MM-DD"),
+    data_dir: str | None = typer.Option(None, "--data-dir", help="Override TRADER_DATA_DIR"),
+):
+    """Initialize the single real trading account with initial capital."""
+    try:
+        svc = _open_account_service(data_dir)
+        summary = svc.init_account(initial_cash=cash, name=name, trade_date=date)
+    except (ConfigurationError, ValueError, KeyError, sqlite3.Error, OSError) as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]", soft_wrap=True)
+        raise typer.Exit(code=1) from None
+    console.print(
+        f"[green]✓ Account initialized:[/green] {escape(summary.name)} | cash={summary.cash:,.2f} CNY",
+        soft_wrap=True,
+    )
+
+
+@account_app.command("status")
+def account_status(
+    as_of: str | None = typer.Option(None, "--as-of", help="As-of date YYYY-MM-DD for T+1 sellable shares"),
+    data_dir: str | None = typer.Option(None, "--data-dir", help="Override TRADER_DATA_DIR"),
+):
+    """Show account cash, realized PnL, and active positions with T+1 available shares."""
+    try:
+        svc = _open_account_service(data_dir)
+        summary = svc.get_account_summary()
+        positions = svc.list_positions(as_of_date=as_of)
+    except (ConfigurationError, ValueError, KeyError, sqlite3.Error, OSError) as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]", soft_wrap=True)
+        raise typer.Exit(code=1) from None
+    console.print(
+        f"[bold]{escape(summary.name)}[/bold] | cash={summary.cash:,.2f} | "
+        f"cost={summary.total_cost:,.2f} | realized_pnl={summary.realized_pnl_cum:,.2f} | "
+        f"positions={summary.positions_count}",
+        soft_wrap=True,
+    )
+    for pos in positions:
+        console.print(
+            f"  {pos.ticker}: shares={pos.shares} (avail={pos.available_shares}) | "
+            f"avg_cost={pos.avg_cost} | stop={pos.current_stop_loss} | tp1={pos.tp1} | tp2={pos.tp2}",
+            soft_wrap=True,
+        )
+
+
+@account_app.command("cashflow")
+def account_cashflow(
+    flow_type: str = typer.Option(..., "--type", help="DEPOSIT | WITHDRAW | ADJUSTMENT"),
+    amount: str = typer.Option(..., "--amount", help="Amount in CNY"),
+    date: str = typer.Option(..., "--date", help="Trade date YYYY-MM-DD"),
+    note: str = typer.Option("", "--note", help="Optional note"),
+    data_dir: str | None = typer.Option(None, "--data-dir", help="Override TRADER_DATA_DIR"),
+):
+    """Record a deposit, withdrawal, or cash adjustment."""
+    try:
+        svc = _open_account_service(data_dir)
+        cf = svc.record_cash_flow(flow_type=flow_type, amount=amount, trade_date=date, note=note)
+    except (ConfigurationError, ValueError, KeyError, sqlite3.Error, OSError) as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]", soft_wrap=True)
+        raise typer.Exit(code=1) from None
+    console.print(
+        f"[green]✓ Cash flow #{cf.id} recorded:[/green] {cf.flow_type} {cf.amount} on {cf.trade_date}",
+        soft_wrap=True,
+    )
+
+
+@account_app.command("exec")
+def account_exec(
+    ticker: str = typer.Option(..., "--ticker", help="A-share ticker, e.g. 600519.SH"),
+    direction: str = typer.Option(..., "--direction", help="BUY | SELL"),
+    shares: int = typer.Option(..., "--shares", help="Executed share quantity"),
+    price: str = typer.Option(..., "--price", help="Executed fill price in CNY"),
+    date: str = typer.Option(..., "--date", help="Trade date YYYY-MM-DD"),
+    time: str | None = typer.Option(None, "--time", help="Execution timestamp ISO string"),
+    commission: str | None = typer.Option(None, "--commission", help="Commission in CNY"),
+    stamp_duty: str | None = typer.Option(None, "--stamp-duty", help="Stamp duty in CNY"),
+    transfer_fee: str | None = typer.Option(None, "--transfer-fee", help="Transfer fee in CNY"),
+    other_fee: str | None = typer.Option(None, "--other-fee", help="Other fee in CNY"),
+    stop_loss: str | None = typer.Option(None, "--stop-loss", help="Initial stop loss price"),
+    tp1: str | None = typer.Option(None, "--tp1", help="Initial TP1 target price"),
+    tp2: str | None = typer.Option(None, "--tp2", help="Initial TP2 target price"),
+    plan_id: int | None = typer.Option(None, "--plan-id", help="Linked trade plan ID"),
+    note: str = typer.Option("", "--note", help="Execution note"),
+    data_dir: str | None = typer.Option(None, "--data-dir", help="Override TRADER_DATA_DIR"),
+):
+    """Record a manual execution fill and replay the ledger."""
+    try:
+        svc = _open_account_service(data_dir)
+        rec = svc.record_execution(
+            ticker=ticker,
+            direction=direction,
+            shares=shares,
+            price=price,
+            trade_date=date,
+            executed_at=time,
+            commission=commission,
+            stamp_duty=stamp_duty,
+            transfer_fee=transfer_fee,
+            other_fee=other_fee,
+            plan_id=plan_id,
+            init_stop_loss=stop_loss,
+            init_tp1=tp1,
+            init_tp2=tp2,
+            note=note,
+        )
+    except (ConfigurationError, ValueError, KeyError, sqlite3.Error, OSError) as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]", soft_wrap=True)
+        raise typer.Exit(code=1) from None
+    console.print(
+        f"[green]✓ Execution #{rec.id} recorded:[/green] {rec.direction} {rec.shares} {rec.ticker} @ {rec.price}",
+        soft_wrap=True,
+    )
+
+
+@account_app.command("corp-action")
+def account_corp_action(
+    ticker: str = typer.Option(..., "--ticker", help="A-share ticker"),
+    action_type: str = typer.Option(
+        ..., "--type", help="CASH_DIVIDEND | BONUS_SHARES | SHARE_SPLIT | MANUAL_ADJUST"
+    ),
+    date: str = typer.Option(..., "--date", help="Ex-date YYYY-MM-DD"),
+    cash_amount: str = typer.Option("0.00", "--cash-amount", help="Cash amount in CNY"),
+    share_delta: int = typer.Option(0, "--share-delta", help="Share quantity change"),
+    note: str = typer.Option("", "--note", help="Corporate action note"),
+    data_dir: str | None = typer.Option(None, "--data-dir", help="Override TRADER_DATA_DIR"),
+):
+    """Record a corporate action (dividend, bonus shares, split, or adjustment)."""
+    try:
+        svc = _open_account_service(data_dir)
+        ca = svc.record_corporate_action(
+            ticker=ticker,
+            ex_date=date,
+            action_type=action_type,
+            cash_amount=cash_amount,
+            share_delta=share_delta,
+            note=note,
+        )
+    except (ConfigurationError, ValueError, KeyError, sqlite3.Error, OSError) as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]", soft_wrap=True)
+        raise typer.Exit(code=1) from None
+    console.print(
+        f"[green]✓ Corporate action #{ca.id} recorded:[/green] {ca.action_type} {ca.ticker}",
+        soft_wrap=True,
+    )
+
+
+@account_app.command("void")
+def account_void(
+    kind: str = typer.Option(..., "--kind", help="execution | cashflow | corp-action"),
+    record_id: int = typer.Option(..., "--id", help="Record ID to void"),
+    reason: str = typer.Option("", "--reason", help="Void reason"),
+    data_dir: str | None = typer.Option(None, "--data-dir", help="Override TRADER_DATA_DIR"),
+):
+    """Void an erroneous ledger record and verify replay invariants."""
+    norm_kind = kind.strip().lower()
+    try:
+        svc = _open_account_service(data_dir)
+        if norm_kind == "execution":
+            svc.void_execution(record_id, reason=reason)
+        elif norm_kind == "cashflow":
+            svc.void_cash_flow(record_id, reason=reason)
+        elif norm_kind in ("corp-action", "corp_action", "corporate-action"):
+            svc.void_corporate_action(record_id, reason=reason)
+        else:
+            raise ValueError(f"Unsupported void kind: {kind!r}")
+    except (ConfigurationError, ValueError, KeyError, sqlite3.Error, OSError) as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]", soft_wrap=True)
+        raise typer.Exit(code=1) from None
+    console.print(f"[green]✓ Voided {norm_kind} #{record_id}[/green]", soft_wrap=True)
 
 
 if __name__ == "__main__":
