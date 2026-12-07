@@ -23,6 +23,7 @@ from tradingagents.llm_clients.openai_client import SIGNED_IN_PROVIDERS
 from tradingagents.platform.account_service import AccountService
 from tradingagents.platform.db import backup_db, migrate_db, restore_db
 from tradingagents.platform.paths import ConfigurationError, resolve_platform_paths
+from tradingagents.platform.scanner import EODScanner, ScanAlreadyRunningError
 from tradingagents.platform.watchlist_service import WatchlistService
 from tradingagents.portfolio import load_portfolio
 from tradingagents.quant.ashare_rules import classify_board
@@ -493,6 +494,48 @@ def watchlist_list(
             f"{escape(item.group_name)} | {escape(item.industry)} | {state}",
             soft_wrap=True,
         )
+
+
+@app.command("scan")
+def platform_scan(
+    date: str | None = typer.Option(None, "--date", help="EOD scan date YYYY-MM-DD (default: today)"),
+    use_llm: bool = typer.Option(
+        False,
+        "--llm/--no-llm",
+        help="Enable single-call LLM announcement screening for held/qualifying symbols",
+    ),
+    data_dir: str | None = typer.Option(None, "--data-dir", help="Override TRADER_DATA_DIR"),
+):
+    """Run EOD batch scan across active watchlist and held positions."""
+    scan_date = date or datetime.now().strftime("%Y-%m-%d")
+    try:
+        paths = resolve_platform_paths(explicit_dir=data_dir)
+        migrate_db(paths.db_path, backups_dir=paths.backups_dir)
+        llm_instance = None
+        llm_model = "default"
+        if use_llm:
+            cfg = build_default_config()
+            provider = str(cfg.get("llm_provider") or "openai").lower()
+            check_quick_provider(provider, cfg.get("backend_url"), config=cfg)
+            llm_instance = create_tier_client(cfg, "quick").get_llm()
+            llm_model = str(cfg.get("quick_think_llm") or "default")
+        scanner = EODScanner(
+            paths.db_path,
+            cache_dir=paths.market_cache_dir,
+            llm=llm_instance,
+            llm_model=llm_model,
+        )
+        run = scanner.run_scan(trade_date=scan_date, trigger_source="CLI", use_llm=use_llm)
+    except (ConfigurationError, ScanAlreadyRunningError, ValueError, KeyError, sqlite3.Error, OSError) as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]", soft_wrap=True)
+        raise typer.Exit(code=1) from None
+    console.print(
+        f"[green]✓ Scan #{run.id} {run.status}[/green] | date={run.trade_date} | "
+        f"symbols={run.succeeded_symbols}/{run.total_symbols} | "
+        f"active_plans={run.summary.get('active_plans', 0)} | "
+        f"blocked={run.summary.get('budget_blocked_plans', 0)}",
+        soft_wrap=True,
+    )
 
 
 if __name__ == "__main__":
