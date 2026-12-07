@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from tradingagents.platform.web.deps import get_watchlist_service, serialize_dataclass
+from tradingagents.quant.ashare_rules import normalize_ashare_ticker
 
 router = APIRouter(prefix="/api/v1/watchlist", tags=["watchlist"])
 
@@ -17,7 +18,7 @@ class WatchlistCreateBody(BaseModel):
     group_name: str = "默认分组"
     industry: str | None = None
     notes: str = ""
-    fetch_profile: bool = False
+    fetch_profile: bool = True
 
 
 class WatchlistPatchBody(BaseModel):
@@ -87,4 +88,4 @@ def delete_watchlist_item(ticker: str, request: Request) -> dict[str, Any]:
         svc.remove_item(ticker)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from None
-    return {"removed": ticker.strip().upper()}
+    return {"removed": normalize_ashare_ticker(ticker)}

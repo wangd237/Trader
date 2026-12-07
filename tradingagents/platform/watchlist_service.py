@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from tradingagents.platform.db import connect_db, transaction
-from tradingagents.quant.ashare_rules import classify_board
+from tradingagents.quant.ashare_rules import classify_board, normalize_ashare_ticker
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +95,7 @@ class WatchlistService:
         notes: str = "",
         fetch_profile: bool = False,
     ) -> WatchlistItem:
-        norm_ticker = ticker.strip().upper()
+        norm_ticker = normalize_ashare_ticker(ticker)
         board = classify_board(norm_ticker).value
         resolved_name, resolved_industry = self._enrich_profile(
             norm_ticker, name, industry, fetch_profile=fetch_profile
@@ -110,26 +110,41 @@ class WatchlistService:
             ).fetchone()
             if existing is not None:
                 if existing["is_active"]:
-                    raise ValueError(f"{norm_ticker} is already active in watchlist")
-                conn.execute(
-                    """
-                    UPDATE watchlist_items
-                    SET name = ?, board = ?, group_name = ?, industry = ?,
-                        notes = ?, is_active = 1, updated_at = ?
-                    WHERE ticker = ?
-                    """,
-                    (
-                        resolved_name or str(existing["name"]),
-                        board,
-                        clean_group,
-                        resolved_industry
-                        if resolved_industry != "UNKNOWN"
-                        else str(existing["industry"] or "UNKNOWN"),
-                        clean_notes if clean_notes else str(existing["notes"]),
-                        now_iso,
-                        norm_ticker,
-                    ),
-                )
+                    if not str(existing["name"]).strip() and resolved_name:
+                        conn.execute(
+                            """UPDATE watchlist_items
+                            SET name = ?, industry = ?, updated_at = ? WHERE ticker = ?""",
+                            (
+                                resolved_name,
+                                resolved_industry
+                                if resolved_industry != "UNKNOWN"
+                                else str(existing["industry"] or "UNKNOWN"),
+                                now_iso,
+                                norm_ticker,
+                            ),
+                        )
+                    else:
+                        raise ValueError(f"{norm_ticker} is already active in watchlist")
+                else:
+                    conn.execute(
+                        """
+                        UPDATE watchlist_items
+                        SET name = ?, board = ?, group_name = ?, industry = ?,
+                            notes = ?, is_active = 1, updated_at = ?
+                        WHERE ticker = ?
+                        """,
+                        (
+                            resolved_name or str(existing["name"]),
+                            board,
+                            clean_group,
+                            resolved_industry
+                            if resolved_industry != "UNKNOWN"
+                            else str(existing["industry"] or "UNKNOWN"),
+                            clean_notes if clean_notes else str(existing["notes"]),
+                            now_iso,
+                            norm_ticker,
+                        ),
+                    )
             else:
                 conn.execute(
                     """
@@ -158,7 +173,7 @@ class WatchlistService:
         return self.get_item(norm_ticker)
 
     def get_item(self, ticker: str) -> WatchlistItem:
-        norm_ticker = ticker.strip().upper()
+        norm_ticker = normalize_ashare_ticker(ticker)
         with closing(connect_db(self.db_path)) as conn:
             row = conn.execute(
                 "SELECT * FROM watchlist_items WHERE ticker = ?", (norm_ticker,)
@@ -195,7 +210,7 @@ class WatchlistService:
         notes: str | None = None,
         is_active: bool | None = None,
     ) -> WatchlistItem:
-        norm_ticker = ticker.strip().upper()
+        norm_ticker = normalize_ashare_ticker(ticker)
         now_iso = _utc_now_iso()
         with closing(connect_db(self.db_path)) as conn, transaction(conn):
             row = conn.execute(
@@ -229,7 +244,7 @@ class WatchlistService:
         return self.get_item(norm_ticker)
 
     def remove_item(self, ticker: str, *, hard_delete: bool = False) -> bool:
-        norm_ticker = ticker.strip().upper()
+        norm_ticker = normalize_ashare_ticker(ticker)
         now_iso = _utc_now_iso()
         with closing(connect_db(self.db_path)) as conn, transaction(conn):
             row = conn.execute(

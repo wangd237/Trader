@@ -98,18 +98,18 @@ class AnnouncementStore:
         return inserted
 
     def list_cached_announcements(
-        self, ticker: str, *, limit: int = 30
+        self, ticker: str, *, limit: int = 30, as_of_date: str | None = None
     ) -> list[CachedAnnouncement]:
         norm_ticker = ticker.strip().upper()
         with closing(connect_db(self.db_path)) as conn:
             rows = conn.execute(
                 """
                 SELECT * FROM announcement_cache
-                WHERE ticker = ?
+                WHERE ticker = ? AND (? IS NULL OR substr(published_at, 1, 10) <= ?)
                 ORDER BY published_at DESC, id DESC
                 LIMIT ?
                 """,
-                (norm_ticker, max(1, int(limit))),
+                (norm_ticker, as_of_date, as_of_date, max(1, int(limit))),
             ).fetchall()
             return [
                 CachedAnnouncement(

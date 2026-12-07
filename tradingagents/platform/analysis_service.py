@@ -22,7 +22,7 @@ from tradingagents.llm_clients import create_tier_client
 from tradingagents.platform.announcement_store import AnnouncementStore
 from tradingagents.platform.db import connect_db
 from tradingagents.platform.ledger import validate_iso_date
-from tradingagents.quant.ashare_rules import classify_board, round_price
+from tradingagents.quant.ashare_rules import normalize_ashare_ticker, round_price
 from tradingagents.quant.indicators import compute_indicators
 from tradingagents.quant.models import (
     EventAssessment,
@@ -76,12 +76,15 @@ class AnalysisService:
         *,
         trade_date: str | None = None,
         lookback_bars: int = 120,
+        capital: float | None = None,
         config: StrategyConfig | None = None,
     ) -> dict[str, Any]:
-        norm_ticker = ticker.strip().upper()
-        classify_board(norm_ticker)
+        norm_ticker = normalize_ashare_ticker(ticker)
         day = validate_iso_date(trade_date or datetime.now().strftime("%Y-%m-%d"), "trade_date")
         cfg = config or StrategyConfig()
+        if capital is not None and (not math.isfinite(capital) or capital <= 0):
+            raise ValueError("capital must be a finite positive amount")
+        analysis_capital = capital if capital is not None else cfg.default_capital
 
         warmup_start = (
             datetime.strptime(day, "%Y-%m-%d") - timedelta(days=max(260, lookback_bars * 2))
@@ -94,6 +97,7 @@ class AnalysisService:
         ind_df = ind_df[ind_df["Date"] <= pd.Timestamp(day)].reset_index(drop=True)
         if ind_df.empty:
             raise ValueError(f"No bars available for {norm_ticker} on or before {day}")
+        bar_date = pd.Timestamp(ind_df.iloc[-1]["Date"]).strftime("%Y-%m-%d")
 
         is_st: bool | None = None
         company_name = ""
@@ -114,7 +118,7 @@ class AnalysisService:
             index_df,
             ticker=norm_ticker,
             index_symbol=index_symbol,
-            trade_date=day,
+            trade_date=bar_date,
             row_idx=row_idx,
             config=cfg,
             is_st=bool(is_st),
@@ -123,7 +127,7 @@ class AnalysisService:
         # Evaluate deterministic announcements (best-effort cached display; live Fail-Closed on fetch error)
         event = self._ann_store.screen_ticker_events(
             ticker=norm_ticker,
-            trade_date=day,
+            trade_date=bar_date,
             fetcher=self._ann_fetcher,
             use_llm=False,
             config=cfg,
@@ -133,6 +137,8 @@ class AnalysisService:
             event,
             config=cfg,
             is_st=is_st,
+            total_equity=analysis_capital,
+            available_cash=analysis_capital,
         )
 
         tail = ind_df.tail(max(20, int(lookback_bars)))
@@ -159,13 +165,16 @@ class AnalysisService:
                 }
             )
 
-        cached_anns = self._ann_store.list_cached_announcements(norm_ticker, limit=30)
+        cached_anns = self._ann_store.list_cached_announcements(
+            norm_ticker, limit=30, as_of_date=bar_date
+        )
         latest_db_signal = None
         with closing(connect_db(self.db_path)) as conn:
             row = conn.execute(
                 "SELECT id, trade_date, engine_kind, action, score, event_risk_level "
-                "FROM signals WHERE ticker = ? ORDER BY trade_date DESC, id DESC LIMIT 1",
-                (norm_ticker,),
+                "FROM signals WHERE ticker = ? AND trade_date <= ? "
+                "ORDER BY trade_date DESC, id DESC LIMIT 1",
+                (norm_ticker, bar_date),
             ).fetchone()
             if row is not None:
                 latest_db_signal = dict(row)
@@ -175,6 +184,10 @@ class AnalysisService:
             "company_name": company_name,
             "industry": industry,
             "trade_date": day,
+            "bar_date": bar_date,
+            "capital_assumption": analysis_capital,
+            "max_position_pct": cfg.max_position_pct,
+            "one_lot_reference_cost": round(100 * draft.entry_ref, 2),
             "candles": candles,
             "latest_signal": signal.model_dump(mode="json"),
             "latest_db_signal": latest_db_signal,
@@ -200,8 +213,7 @@ class AnalysisService:
         trade_date: str | None = None,
         config: StrategyConfig | None = None,
     ) -> EventAssessment:
-        norm_ticker = ticker.strip().upper()
-        classify_board(norm_ticker)
+        norm_ticker = normalize_ashare_ticker(ticker)
         day = validate_iso_date(trade_date or datetime.now().strftime("%Y-%m-%d"), "trade_date")
         cfg = config or StrategyConfig()
         try:
@@ -234,8 +246,7 @@ class AnalysisService:
         entry_price: float,
         config: StrategyConfig | None = None,
     ) -> dict[str, Any]:
-        norm_ticker = ticker.strip().upper()
-        classify_board(norm_ticker)
+        norm_ticker = normalize_ashare_ticker(ticker)
         day = validate_iso_date(trade_date, "trade_date")
         if not math.isfinite(entry_price) or entry_price <= 0:
             raise ValueError("entry_price must be a finite positive number")

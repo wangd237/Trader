@@ -190,6 +190,10 @@ export interface StockAnalysisResponse {
   company_name: string;
   industry: string;
   trade_date: string;
+  bar_date: string;
+  capital_assumption: number;
+  max_position_pct: number;
+  one_lot_reference_cost: number;
   candles: CandlePoint[];
   latest_signal: {
     action: string;
@@ -325,11 +329,12 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
-  getAnalysis: (ticker: string, tradeDate?: string) =>
+  getAnalysis: (ticker: string, tradeDate?: string, capital?: number) =>
     request<StockAnalysisResponse>(
-      tradeDate
-        ? `/api/v1/analysis/${encodeURIComponent(ticker)}?trade_date=${encodeURIComponent(tradeDate)}`
-        : `/api/v1/analysis/${encodeURIComponent(ticker)}`
+      `/api/v1/analysis/${encodeURIComponent(ticker)}?${new URLSearchParams({
+        ...(tradeDate ? { trade_date: tradeDate } : {}),
+        ...(capital !== undefined ? { capital: String(capital) } : {}),
+      })}`
     ),
   triggerLlmEvent: (ticker: string, tradeDate?: string) =>
     request<{

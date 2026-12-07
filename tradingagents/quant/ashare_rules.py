@@ -56,6 +56,24 @@ def classify_board(symbol: str) -> BoardType:
     raise ValueError(f"Unsupported or mismatched A-share symbol/board: {symbol!r}")
 
 
+def normalize_ashare_ticker(ticker: str) -> str:
+    """Normalize a user-entered stock code to its canonical exchange-qualified ticker."""
+    if not isinstance(ticker, str):
+        raise ValueError(f"Invalid A-share symbol: {ticker!r}")
+    symbol = ticker.strip().upper()
+    if len(symbol) == 6 and symbol.isascii() and symbol.isdecimal():
+        if symbol.startswith(("60", "688", "689")):
+            symbol += ".SH"
+        elif symbol.startswith(("00", "300", "301")):
+            symbol += ".SZ"
+        elif symbol.startswith(("43", "83", "87", "92")):
+            symbol += ".BJ"
+    code, exchange = parse_ashare_symbol(symbol)
+    canonical = f"{code}.{exchange}"
+    classify_board(canonical)
+    return canonical
+
+
 def is_st_name(name: str | None) -> bool:
     """Return True if the security name indicates ST, *ST, or delisting status."""
     if not isinstance(name, str) or not name.strip():

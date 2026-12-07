@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tradingagents.platform.analysis_service import AnalysisService
+from tradingagents.platform.db import migrate_db
 from tradingagents.platform.scanner import EODScanner
 from tradingagents.platform.web.app import create_app
 from tradingagents.quant.models import MarketRegime, QuantSignalDraft
@@ -216,6 +217,31 @@ def test_strategy_apis_scan_plans_swap_analysis_llm_estimate_and_backtest(tmp_pa
         assert len(ana["candles"]) > 50
         assert len(ana["risk_checks"]) == 8
         assert len(ana["announcements"]) >= 1
+        assert ana["capital_assumption"] == 100_000
+        assert ana["bar_date"] == "2026-12-07"
+
+        low_capital = client.get(
+            "/api/v1/analysis/600519.SH",
+            params={"trade_date": "2026-12-07", "capital": 1000},
+        )
+        assert low_capital.status_code == 200, low_capital.text
+        assert low_capital.json()["capital_assumption"] == 1000
+        sizing = next(
+            c for c in low_capital.json()["risk_checks"]
+            if c["rule"] == "position_sizing_check"
+        )
+        assert sizing["passed"] is False
+        assert client.get(
+            "/api/v1/analysis/600519.SH", params={"capital": 0}
+        ).status_code == 422
+
+        historical = client.get(
+            "/api/v1/analysis/600519.SH", params={"trade_date": "2026-12-05"}
+        )
+        assert historical.status_code == 200, historical.text
+        assert historical.json()["bar_date"] == "2026-12-04"
+        assert historical.json()["latest_signal"]["trade_date"] == "2026-12-04"
+        assert historical.json()["announcements"] == []
 
         r_llm = client.post("/api/v1/analysis/600519.SH/llm-event", json={"trade_date": "2026-12-07"})
         assert r_llm.status_code == 200, r_llm.text
@@ -235,7 +261,7 @@ def test_strategy_apis_scan_plans_swap_analysis_llm_estimate_and_backtest(tmp_pa
         end_d = stock_df["Date"].iloc[-1].strftime("%Y-%m-%d")
         r_bt = client.post(
             "/api/v1/backtest/run",
-            json={"ticker": "600519.SH", "start_date": start_d, "end_date": end_d, "initial_capital": 100000.0},
+            json={"ticker": "600519", "start_date": start_d, "end_date": end_d, "initial_capital": 100000.0},
         )
         assert r_bt.status_code == 200, r_bt.text
         assert r_bt.json()["ticker"] == "600519.SH"
@@ -263,3 +289,36 @@ def test_estimate_stops_returns_503_when_market_data_unavailable(tmp_path):
         )
         assert r.status_code == 503
         assert "AKShare offline" in r.json()["detail"]
+
+
+@pytest.mark.unit
+def test_stock_analysis_uses_supplied_capital_and_latest_available_bar(tmp_path):
+    stock_df, index_df = _make_frames()
+    db_path = tmp_path / "analysis.db"
+    migrate_db(db_path)
+    service = AnalysisService(
+        db_path,
+        dual_ohlcv_loader=lambda *args, **kwargs: stock_df,
+        index_ohlcv_loader=lambda *args, **kwargs: index_df,
+        announcements_fetcher=lambda *args: [
+            {
+                "announcement_id": "future-announcement",
+                "title": "未来公告",
+                "published_at": "2026-12-06 18:00:00",
+                "published_date": "2026-12-06",
+            }
+        ],
+        profile_loader=lambda sym: {"company_name": "贵州茅台", "is_st": False},
+    )
+
+    result = service.get_stock_analysis("600519.SH", trade_date="2026-12-05", capital=1000)
+    assert result["trade_date"] == "2026-12-05"
+    assert result["bar_date"] == "2026-12-04"
+    assert result["latest_signal"]["trade_date"] == "2026-12-04"
+    assert result["capital_assumption"] == 1000
+    assert result["announcements"] == []
+    sizing = next(c for c in result["risk_checks"] if c["rule"] == "position_sizing_check")
+    assert sizing["passed"] is False
+
+    with pytest.raises(ValueError, match="capital must"):
+        service.get_stock_analysis("600519.SH", capital=0)

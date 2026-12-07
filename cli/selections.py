@@ -28,14 +28,12 @@ from cli.prompts import (
 )
 from tradingagents.default_config import DEFAULT_CONFIG
 from tradingagents.llm_clients.openai_client import check_endpoint
-from tradingagents.quant.ashare_rules import classify_board
+from tradingagents.quant.ashare_rules import normalize_ashare_ticker
 
 
 def parse_ashare_ticker(value: str) -> str:
     """Validate and normalize an A-share ticker such as 600519.SH."""
-    cleaned = value.strip().upper()
-    classify_board(cleaned)
-    return cleaned
+    return normalize_ashare_ticker(value)
 
 
 def unattended_gaps(flags: dict) -> list[str]:

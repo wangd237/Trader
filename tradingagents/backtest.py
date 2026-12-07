@@ -20,9 +20,9 @@ from tradingagents.quant.ashare_rules import (
     calc_buy_costs,
     calc_limit_prices,
     calc_sell_costs,
-    classify_board,
     is_one_word_limit_down,
     is_one_word_limit_up,
+    normalize_ashare_ticker,
 )
 from tradingagents.quant.event_filter import assess_events
 from tradingagents.quant.indicators import compute_indicators
@@ -488,8 +488,7 @@ def run_backtest(
 ) -> BacktestReport:
     """Run deterministic daily bar-level A-share simulation with T+1, limits, and realistic fees."""
     cfg = config or StrategyConfig()
-    norm_ticker = ticker.strip().upper()
-    classify_board(norm_ticker)
+    norm_ticker = normalize_ashare_ticker(ticker)
     index_symbol = resolve_index_for_ashare(norm_ticker)
     start_ts, end_ts = _validate_backtest_inputs(start_date, end_date, initial_capital)
 

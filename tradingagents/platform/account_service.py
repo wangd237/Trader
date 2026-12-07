@@ -26,7 +26,7 @@ from tradingagents.platform.ledger import (
     to_decimal,
     validate_iso_date,
 )
-from tradingagents.quant.ashare_rules import classify_board
+from tradingagents.quant.ashare_rules import normalize_ashare_ticker
 from tradingagents.quant.models import PortfolioRiskConfig, StrategyConfig
 
 
@@ -573,8 +573,7 @@ class AccountService:
         init_tp2: Decimal | str | int | float | None = None,
         note: str = "",
     ) -> ExecutionRecord:
-        norm_ticker = ticker.strip().upper()
-        classify_board(norm_ticker)
+        norm_ticker = normalize_ashare_ticker(ticker)
         side = direction.strip().upper()
         if side not in ("BUY", "SELL"):
             raise LedgerValidationError(f"direction must be BUY or SELL, got {direction!r}")
@@ -716,7 +715,7 @@ class AccountService:
         params: list[Any] = []
         if ticker:
             sql += " AND ticker = ?"
-            params.append(ticker.strip().upper())
+            params.append(normalize_ashare_ticker(ticker))
         if not include_voided:
             sql += " AND is_voided = 0"
         sql += " ORDER BY trade_date DESC, executed_at DESC, id DESC"
@@ -792,8 +791,7 @@ class AccountService:
         share_delta: int = 0,
         note: str = "",
     ) -> CorporateActionRecord:
-        norm_ticker = ticker.strip().upper()
-        classify_board(norm_ticker)
+        norm_ticker = normalize_ashare_ticker(ticker)
         kind = action_type.strip().upper()
         if kind not in ("CASH_DIVIDEND", "BONUS_SHARES", "SHARE_SPLIT", "MANUAL_ADJUST"):
             raise LedgerValidationError(f"Unsupported corporate action_type: {action_type!r}")
@@ -938,7 +936,7 @@ class AccountService:
         stagnation_warning: bool | None = None,
         pending_forced_exit: bool | None = None,
     ) -> PositionView:
-        norm_ticker = ticker.strip().upper()
+        norm_ticker = normalize_ashare_ticker(ticker)
         now_iso = _utc_now_iso()
         with closing(connect_db(self.db_path)) as conn, transaction(conn):
             _require_account(conn)

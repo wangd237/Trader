@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from tradingagents.backtest import run_backtest
 from tradingagents.dataflows.errors import VendorError
 from tradingagents.platform.web.deps import get_paths
+from tradingagents.quant.ashare_rules import normalize_ashare_ticker
 from tradingagents.quant.models import StrategyConfig
 
 router = APIRouter(prefix="/api/v1/backtest", tags=["backtest"])
@@ -26,16 +27,17 @@ class BacktestRunBody(BaseModel):
 def execute_backtest(body: BacktestRunBody, request: Request) -> dict[str, Any]:
     paths = get_paths(request)
     try:
+        ticker = normalize_ashare_ticker(body.ticker)
         cfg = StrategyConfig.model_validate(body.strategy) if body.strategy else StrategyConfig()
         data_loader = getattr(request.app.state, "backtest_data_loader", None)
         stock_df = None
         index_df = None
         if data_loader is not None:
             stock_df, index_df = data_loader(
-                body.ticker, body.start_date, body.end_date, cache_dir=paths.market_cache_dir
+                ticker, body.start_date, body.end_date, cache_dir=paths.market_cache_dir
             )
         report = run_backtest(
-            body.ticker,
+            ticker,
             body.start_date,
             body.end_date,
             initial_capital=body.initial_capital,

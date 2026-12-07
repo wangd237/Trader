@@ -1,6 +1,22 @@
 import { useEffect, useState } from "react";
 import { api, TradePlanView } from "../api/client";
 
+const PLAN_STATUS_LABEL: Record<string, string> = {
+  ACTIVE: "有效待执行",
+  BUDGET_BLOCKED: "额度受限拦截",
+  EXECUTED: "已全部执行",
+  PARTIALLY_EXECUTED: "部分执行",
+  SUPERSEDED: "已被新计划取代",
+  CANCELLED: "已取消",
+  EXPIRED: "已过期",
+};
+
+const DIRECTION_LABEL: Record<string, string> = {
+  BUY: "买入",
+  SELL_PARTIAL: "减仓卖出",
+  SELL_ALL: "清仓卖出",
+};
+
 export function PlansPage() {
   const [plans, setPlans] = useState<TradePlanView[]>([]);
   const [activeBuys, setActiveBuys] = useState<TradePlanView[]>([]);
@@ -56,38 +72,55 @@ export function PlansPage() {
     }
   };
 
-  const statuses = ["", "ACTIVE", "BUDGET_BLOCKED", "EXECUTED", "PARTIALLY_EXECUTED", "SUPERSEDED", "CANCELLED", "EXPIRED"];
+  const statuses = [
+    "",
+    "ACTIVE",
+    "BUDGET_BLOCKED",
+    "EXECUTED",
+    "PARTIALLY_EXECUTED",
+    "SUPERSEDED",
+    "CANCELLED",
+    "EXPIRED",
+  ];
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-xl font-semibold text-white">账户级交易计划与人工置换</h2>
-        <div className="flex items-center gap-2 text-xs">
-          <span className="text-slate-400">状态筛选：</span>
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-5">
+        <div>
+          <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-white/45">
+            Execution Queue &amp; Risk Swap
+          </div>
+          <h2 className="mt-1 fin-section-title">账户级交易计划与人工置换</h2>
+          <p className="mt-1 fin-section-subtitle">
+            盘后扫描通过 8 道硬风控门禁后自动生成计划；人工决定执行后，前往「持仓与成交」关联计划录单形成闭环
+          </p>
+        </div>
+        <div className="flex items-center gap-2.5 text-xs">
+          <span className="text-white/50">状态筛选：</span>
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
+            className="fin-select"
           >
             {statuses.map((s) => (
               <option key={s || "ALL"} value={s}>
-                {s || "全部状态"}
+                {s ? `${PLAN_STATUS_LABEL[s] ?? s} (${s})` : "全部状态"}
               </option>
             ))}
           </select>
         </div>
       </div>
 
-      {error && <div className="rounded bg-red-950/60 p-3 text-sm text-red-300">{error}</div>}
-      {notice && <div className="rounded bg-emerald-950/60 p-3 text-sm text-emerald-300">{notice}</div>}
+      {error && <div className="fin-alert-error">{error}</div>}
+      {notice && <div className="fin-alert-success">{notice}</div>}
 
       {activeBuys.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 p-3 text-xs">
-          <span className="text-slate-400">人工置换源计划（被取消的 ACTIVE 买入）：</span>
+        <div className="fin-card flex flex-wrap items-center gap-3 p-4 text-xs">
+          <span className="text-white/60">人工置换源计划（被取消的有效买入计划）：</span>
           <select
             value={swapSourceId || String(activeBuys[0].id)}
             onChange={(e) => setSwapSourceId(e.target.value)}
-            className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white"
+            className="fin-select"
           >
             {activeBuys.map((p) => (
               <option key={p.id} value={p.id}>
@@ -98,74 +131,76 @@ export function PlansPage() {
         </div>
       )}
 
-      <div className="rounded-lg border border-slate-800 bg-slate-900 p-4">
+      <div className="fin-card p-5">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-800 text-slate-400">
+            <thead className="border-b border-white/10">
               <tr>
-                <th className="py-2">#</th>
-                <th>日期 / 有效期</th>
-                <th>标的</th>
-                <th>方向</th>
-                <th>状态</th>
-                <th>建议 / 已执行</th>
-                <th>入场 / 止损 / TP1</th>
-                <th>预占资金 / 阻断原因</th>
-                <th>操作</th>
+                <th className="fin-th">#</th>
+                <th className="fin-th">日期 / 有效期</th>
+                <th className="fin-th">标的</th>
+                <th className="fin-th">方向</th>
+                <th className="fin-th">状态</th>
+                <th className="fin-th">建议 / 已执行</th>
+                <th className="fin-th">入场 / 止损 / TP1</th>
+                <th className="fin-th">预占资金 / 阻断原因</th>
+                <th className="fin-th">操作</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/70">
+            <tbody className="divide-y divide-white/[0.06] text-white/80">
               {plans.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-4 text-center text-slate-500">
-                    暂无交易计划
+                  <td colSpan={9} className="py-8 text-center text-white/45">
+                    暂无交易计划（自选池标的在盘后扫描中全部被风控拦截或尚未触发买卖信号时，此处为空）
                   </td>
                 </tr>
               ) : (
                 plans.map((p) => (
-                  <tr key={p.id}>
-                    <td className="py-2 font-mono">{p.id}</td>
-                    <td className="font-mono text-slate-400">
+                  <tr key={p.id} className="transition hover:bg-white/[0.025]">
+                    <td className="py-3 font-mono">{p.id}</td>
+                    <td className="font-mono text-white/55">
                       {p.trade_date} → {p.valid_for_date}
                     </td>
                     <td className="font-mono font-semibold text-white">{p.ticker}</td>
-                    <td>{p.direction}</td>
+                    <td>{DIRECTION_LABEL[p.direction] ?? p.direction}</td>
                     <td>
                       <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] ${
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-medium ${
                           p.status === "ACTIVE"
-                            ? "bg-emerald-900 text-emerald-200"
+                            ? "border border-emerald-400/30 bg-emerald-400/15 text-emerald-200"
                             : p.status === "BUDGET_BLOCKED"
-                              ? "bg-amber-900 text-amber-200"
-                              : "bg-slate-800 text-slate-400"
+                              ? "border border-amber-400/30 bg-amber-400/15 text-amber-200"
+                              : "border border-white/10 bg-white/[0.05] text-white/55"
                         }`}
                       >
-                        {p.status}
+                        {PLAN_STATUS_LABEL[p.status] ?? p.status}
                       </span>
                     </td>
-                    <td className="font-mono">
+                    <td className="font-mono tabular-nums">
                       {p.suggested_shares} / {p.executed_shares}
                     </td>
-                    <td className="font-mono">
+                    <td className="font-mono tabular-nums">
                       {p.entry_ref ?? "-"} / {p.stop_loss ?? "-"} / {p.tp1 ?? "-"}
                     </td>
-                    <td className="max-w-xs truncate text-slate-300">
+                    <td className="max-w-xs truncate text-white/70">
                       {p.status === "BUDGET_BLOCKED" ? p.block_reason : p.reserved_cash}
                       {p.superseded_by_id ? ` (由 #${p.superseded_by_id} 取代)` : ""}
                     </td>
-                    <td className="space-x-2">
+                    <td className="space-x-3">
                       {p.status === "ACTIVE" && (
                         <button
+                          type="button"
                           onClick={() => void handleCancel(p.id)}
-                          className="text-red-400 hover:underline"
+                          className="text-red-400/90 hover:text-red-300 hover:underline"
                         >
                           取消
                         </button>
                       )}
                       {p.status === "BUDGET_BLOCKED" && p.direction === "BUY" && activeBuys.length > 0 && (
                         <button
+                          type="button"
                           onClick={() => void handleSwap(p.id)}
-                          className="text-indigo-400 hover:underline"
+                          className="font-medium text-white hover:underline"
                         >
                           置换激活
                         </button>

@@ -13,6 +13,32 @@ from tradingagents.platform.web.app import create_app
 
 
 @pytest.mark.unit
+def test_watchlist_api_looks_up_missing_name_and_normalizes_code(tmp_path, monkeypatch):
+    requested = []
+
+    def profile_loader(ticker):
+        requested.append(ticker)
+        return {"company_name": "药明康德", "industry": "医药"}
+
+    monkeypatch.setattr(
+        "tradingagents.dataflows.vendors.ashare.load_security_profile", profile_loader
+    )
+    app = create_app(
+        data_dir=tmp_path / "platform_profile",
+        static_dir=tmp_path / "no_dist",
+    )
+    with TestClient(app) as client:
+        response = client.post("/api/v1/watchlist", json={"ticker": "603259"})
+        assert response.status_code == 201, response.text
+        assert response.json()["ticker"] == "603259.SH"
+        assert response.json()["name"] == "药明康德"
+        assert response.json()["industry"] == "医药"
+        assert requested == ["603259.SH"]
+        assert client.patch("/api/v1/watchlist/603259", json={"notes": "关注"}).status_code == 200
+        assert client.delete("/api/v1/watchlist/603259").json()["removed"] == "603259.SH"
+
+
+@pytest.mark.unit
 def test_lifespan_fails_fast_without_trader_data_dir(monkeypatch):
     monkeypatch.delenv("TRADER_DATA_DIR", raising=False)
     app = create_app()
@@ -120,7 +146,7 @@ def test_core_api_account_positions_executions_corp_actions_watchlist_and_backup
         r_buy = client.post(
             "/api/v1/executions",
             json={
-                "ticker": "600519.SH",
+                "ticker": "600519",
                 "direction": "BUY",
                 "shares": 200,
                 "price": "20.00",

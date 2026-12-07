@@ -16,8 +16,8 @@ interface EquityChartProps {
 export function EquityChart({
   points,
   title = "TWR 净值曲线",
-  color = "#10b981",
-  height = 260,
+  color = "#ffffff",
+  height = 280,
 }: EquityChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -28,15 +28,20 @@ export function EquityChart({
     const chart = createChart(el, {
       height,
       layout: {
-        background: { type: ColorType.Solid, color: "#0f172a" },
-        textColor: "#cbd5e1",
+        background: { type: ColorType.Solid, color: "#050507" },
+        textColor: "rgba(255, 255, 255, 0.58)",
+        fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       },
       grid: {
-        vertLines: { color: "#1e293b" },
-        horzLines: { color: "#1e293b" },
+        vertLines: { color: "rgba(255, 255, 255, 0.05)" },
+        horzLines: { color: "rgba(255, 255, 255, 0.05)" },
       },
-      rightPriceScale: { borderColor: "#334155" },
-      timeScale: { borderColor: "#334155" },
+      rightPriceScale: { borderColor: "rgba(255, 255, 255, 0.1)" },
+      timeScale: { borderColor: "rgba(255, 255, 255, 0.1)" },
+      crosshair: {
+        vertLine: { color: "rgba(255, 255, 255, 0.25)", labelBackgroundColor: "#18181b" },
+        horzLine: { color: "rgba(255, 255, 255, 0.25)", labelBackgroundColor: "#18181b" },
+      },
     });
 
     const series = chart.addLineSeries({
@@ -61,17 +66,19 @@ export function EquityChart({
   }, [points, color, height]);
 
   return (
-    <div className="rounded-lg border border-slate-800 bg-slate-900 p-4">
-      <div className="mb-2 flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-slate-200">{title}</h3>
-        <span className="text-xs text-slate-400">{points.length} 个数据点</span>
+    <div className="fin-card p-5">
+      <div className="mb-4 flex items-center justify-between">
+        <h3 className="text-sm font-medium tracking-tight text-white">{title}</h3>
+        <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 font-mono text-[11px] text-white/55">
+          {points.length} pts
+        </span>
       </div>
       {points.length === 0 ? (
-        <div className="flex h-44 items-center justify-center text-sm text-slate-500">
+        <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-white/10 bg-black/50 px-4 text-center text-xs text-white/45">
           暂无净值快照，执行一次盘后扫描后将自动记录 TWR 净值曲线
         </div>
       ) : (
-        <div ref={containerRef} className="w-full" />
+        <div ref={containerRef} className="w-full overflow-hidden rounded-xl border border-white/[0.06]" />
       )}
     </div>
   );

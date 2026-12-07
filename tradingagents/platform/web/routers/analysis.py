@@ -37,6 +37,7 @@ def get_stock_analysis(
     request: Request,
     trade_date: str | None = None,
     lookback_bars: int = 120,
+    capital: float | None = None,
 ) -> dict[str, Any]:
     svc = _build_analysis_service(request)
     try:
@@ -44,6 +45,7 @@ def get_stock_analysis(
             ticker,
             trade_date=trade_date,
             lookback_bars=lookback_bars,
+            capital=capital,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None

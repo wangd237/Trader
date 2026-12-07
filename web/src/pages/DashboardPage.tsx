@@ -77,34 +77,37 @@ export function DashboardPage() {
 
   if (account && !account.initialized) {
     return (
-      <div className="mx-auto max-w-lg rounded-xl border border-slate-800 bg-slate-900 p-6">
-        <h2 className="text-lg font-semibold text-white">初始化真实交易账户</h2>
-        <p className="mt-1 text-sm text-slate-400">
+      <div className="mx-auto max-w-lg fin-card p-8">
+        <div className="mb-1 text-[11px] font-medium uppercase tracking-[0.14em] text-white/45">
+          Account Bootstrap
+        </div>
+        <h2 className="text-xl font-semibold tracking-tight text-white">初始化真实交易账户</h2>
+        <p className="mt-2 text-xs leading-relaxed text-white/65">
           首次使用需设定初始资金（作为只追加账本的首条 INITIAL_DEPOSIT 流水）。
         </p>
-        {error && <div className="mt-3 rounded bg-red-950/60 p-3 text-sm text-red-300">{error}</div>}
-        <form onSubmit={handleInit} className="mt-4 space-y-4">
+        {error && <div className="mt-4 fin-alert-error">{error}</div>}
+        <form onSubmit={handleInit} className="mt-6 space-y-4">
           <div>
-            <label className="block text-xs text-slate-400">账户名称</label>
+            <label className="block text-[11px] font-medium text-white/60">账户名称</label>
             <input
               value={initName}
               onChange={(e) => setInitName(e.target.value)}
-              className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              className="fin-input mt-1.5 w-full"
             />
           </div>
           <div>
-            <label className="block text-xs text-slate-400">初始资金 (CNY)</label>
+            <label className="block text-[11px] font-medium text-white/60">初始资金 (CNY)</label>
             <input
               value={initCash}
               onChange={(e) => setInitCash(e.target.value)}
-              className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              className="fin-input mt-1.5 w-full font-mono"
               required
             />
           </div>
           <button
             type="submit"
             disabled={busy}
-            className="w-full rounded bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+            className="fin-btn-primary mt-2 w-full py-3"
           >
             {busy ? "创建中..." : "创建账户"}
           </button>
@@ -115,30 +118,37 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-5">
         <div>
-          <h2 className="text-xl font-semibold text-white">{account?.name ?? "账户总览"}</h2>
-          <p className="text-xs text-slate-400">单账户 Decimal 账本 · TWR 时间加权净值 · 在线安全备份</p>
+          <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-white/45">
+            Portfolio Overview
+          </div>
+          <h2 className="mt-1 fin-section-title">{account?.name ?? "账户总览"}</h2>
+          <p className="mt-1 fin-section-subtitle">
+            单账户 Decimal 账本 · TWR 时间加权净值 · 在线安全备份
+          </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex items-center gap-2.5">
           <button
+            type="button"
             onClick={() => void load()}
-            className="rounded border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
+            className="fin-btn-secondary"
           >
-            刷新
+            刷新数据
           </button>
           <button
+            type="button"
             onClick={() => void handleBackup()}
             disabled={busy}
-            className="rounded bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+            className="fin-btn-primary"
           >
             立即在线备份
           </button>
         </div>
       </div>
 
-      {error && <div className="rounded bg-red-950/60 p-3 text-sm text-red-300">{error}</div>}
-      {message && <div className="rounded bg-emerald-950/60 p-3 text-sm text-emerald-300">{message}</div>}
+      {error && <div className="fin-alert-error">{error}</div>}
+      {message && <div className="fin-alert-success">{message}</div>}
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-6">
         <MetricCard
@@ -155,16 +165,33 @@ export function DashboardPage() {
         />
       </div>
 
-      <EquityChart points={navPoints} title="TWR 份额净值曲线 (Unit NAV)" />
+      <EquityChart points={navPoints} title="TWR 份额净值曲线 (Unit NAV)" color="#ffffff" />
 
       {account?.portfolio_risk_config && (
-        <div className="rounded-lg border border-slate-800 bg-slate-900 p-4">
-          <h3 className="text-sm font-semibold text-slate-200">账户级 5 维风控阈值</h3>
-          <div className="mt-3 grid grid-cols-2 gap-3 text-xs text-slate-300 md:grid-cols-4">
-            <div>总仓位上限：{(account.portfolio_risk_config.max_total_position_pct * 100).toFixed(0)}%</div>
-            <div>单票上限：{(account.portfolio_risk_config.max_single_position_pct * 100).toFixed(0)}%</div>
-            <div>单行业上限：{(account.portfolio_risk_config.max_industry_pct * 100).toFixed(0)}%</div>
-            <div>组合风险敞口上限：{(account.portfolio_risk_config.max_portfolio_risk_pct * 100).toFixed(1)}%</div>
+        <div className="fin-card p-5">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-medium tracking-tight text-white">账户级 5 维风控阈值</h3>
+            <span className="font-mono text-[11px] uppercase tracking-wider text-white/40">
+              HARD LIMITS
+            </span>
+          </div>
+          <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+            <RiskPill
+              label="总仓位上限"
+              value={`${(account.portfolio_risk_config.max_total_position_pct * 100).toFixed(0)}%`}
+            />
+            <RiskPill
+              label="单票上限"
+              value={`${(account.portfolio_risk_config.max_single_position_pct * 100).toFixed(0)}%`}
+            />
+            <RiskPill
+              label="单行业上限"
+              value={`${(account.portfolio_risk_config.max_industry_pct * 100).toFixed(0)}%`}
+            />
+            <RiskPill
+              label="组合风险敞口上限"
+              value={`${(account.portfolio_risk_config.max_portfolio_risk_pct * 100).toFixed(1)}%`}
+            />
           </div>
         </div>
       )}
@@ -174,9 +201,20 @@ export function DashboardPage() {
 
 function MetricCard({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-lg border border-slate-800 bg-slate-900 p-4">
-      <div className="text-xs text-slate-400">{label}</div>
-      <div className="mt-1 font-mono text-lg font-semibold text-white">{value}</div>
+    <div className="fin-card-hover p-4">
+      <div className="text-[11px] text-white/50">{label}</div>
+      <div className="mt-2 font-mono text-lg font-semibold tabular-nums tracking-tight text-white">
+        {value}
+      </div>
+    </div>
+  );
+}
+
+function RiskPill({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl border border-white/[0.08] bg-black/60 px-3.5 py-2.5">
+      <div className="text-[11px] text-white/50">{label}</div>
+      <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-white">{value}</div>
     </div>
   );
 }

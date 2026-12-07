@@ -16,7 +16,7 @@ from cli.run import run_analysis
 from cli.selections import check_quick_provider
 from tradingagents.backtest import run_backtest
 from tradingagents.dataflows.symbols import safe_ticker_component
-from tradingagents.dataflows.vendors.ashare import load_announcements
+from tradingagents.dataflows.vendors.ashare import load_announcements, load_security_profile
 from tradingagents.default_config import build_default_config
 from tradingagents.llm_clients import create_tier_client
 from tradingagents.llm_clients.openai_client import SIGNED_IN_PROVIDERS
@@ -26,7 +26,7 @@ from tradingagents.platform.paths import ConfigurationError, resolve_platform_pa
 from tradingagents.platform.scanner import EODScanner, ScanAlreadyRunningError
 from tradingagents.platform.watchlist_service import WatchlistService
 from tradingagents.portfolio import load_portfolio
-from tradingagents.quant.ashare_rules import classify_board
+from tradingagents.quant.ashare_rules import normalize_ashare_ticker
 from tradingagents.quant.models import StrategyConfig
 from tradingagents.reporting import write_backtest_report
 
@@ -130,9 +130,8 @@ def backtest(
     html: bool = typer.Option(True, "--html/--no-html", help="Include HTML backtest report when saving"),
 ):
     """Run daily bar-level A-share backtest with T+1, price limits, and realistic fees."""
-    norm_ticker = ticker.strip().upper()
     try:
-        classify_board(norm_ticker)
+        norm_ticker = normalize_ashare_ticker(ticker)
     except ValueError as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from None
@@ -429,7 +428,7 @@ app.add_typer(watchlist_app, name="watchlist")
 def _open_watchlist_service(data_dir: str | None) -> WatchlistService:
     paths = resolve_platform_paths(explicit_dir=data_dir)
     migrate_db(paths.db_path, backups_dir=paths.backups_dir)
-    return WatchlistService(paths.db_path)
+    return WatchlistService(paths.db_path, profile_loader=load_security_profile)
 
 
 @watchlist_app.command("add")
@@ -445,7 +444,8 @@ def watchlist_add(
     try:
         svc = _open_watchlist_service(data_dir)
         item = svc.add_item(
-            ticker, name=name, group_name=group, industry=industry, notes=notes
+            ticker, name=name, group_name=group, industry=industry, notes=notes,
+            fetch_profile=True,
         )
     except (ConfigurationError, ValueError, KeyError, sqlite3.Error, OSError) as exc:
         console.print(f"[red]{escape(str(exc))}[/red]", soft_wrap=True)
@@ -468,7 +468,7 @@ def watchlist_remove(
     except (ConfigurationError, ValueError, KeyError, sqlite3.Error, OSError) as exc:
         console.print(f"[red]{escape(str(exc))}[/red]", soft_wrap=True)
         raise typer.Exit(code=1) from None
-    console.print(f"[green]✓ Removed {escape(ticker.strip().upper())}[/green]", soft_wrap=True)
+    console.print(f"[green]✓ Removed {escape(normalize_ashare_ticker(ticker))}[/green]", soft_wrap=True)
 
 
 @watchlist_app.command("list")

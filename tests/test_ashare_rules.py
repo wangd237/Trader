@@ -21,6 +21,7 @@ from tradingagents.quant.ashare_rules import (
     is_one_word_limit_up,
     is_st_name,
     limit_pct,
+    normalize_ashare_ticker,
     raw_to_hfq,
     round_lot_shares,
     round_price,
@@ -58,6 +59,22 @@ def test_board_classification_and_invalid_symbols():
     for bad in ("AAPL", "0700.HK", "300750.SH", "600519.SZ", "688981.SZ", "830799.SH", "999999.SH", ""):
         with pytest.raises(ValueError):
             classify_board(bad)
+
+
+@pytest.mark.unit
+def test_user_ticker_normalization_keeps_board_validation_strict():
+    for raw, expected in (
+        ("603259", "603259.SH"),
+        ("000001", "000001.SZ"),
+        ("300750", "300750.SZ"),
+        ("688981", "688981.SH"),
+        ("830799", "830799.BJ"),
+        (" 603259.ss ", "603259.SH"),
+    ):
+        assert normalize_ashare_ticker(raw) == expected
+    for invalid in ("123456", "603259.SZ", "60325", "603259x"):
+        with pytest.raises(ValueError):
+            normalize_ashare_ticker(invalid)
 
 
 @pytest.mark.unit

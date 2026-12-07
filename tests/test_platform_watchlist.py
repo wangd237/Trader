@@ -69,6 +69,38 @@ def test_watchlist_profile_loader_enriches_or_falls_back_to_unknown(tmp_path):
 
 
 @pytest.mark.unit
+def test_watchlist_accepts_unambiguous_bare_ashare_codes(tmp_path):
+    svc = _setup_watchlist(tmp_path)
+    for raw, canonical in (
+        ("603259", "603259.SH"),
+        ("000001", "000001.SZ"),
+        ("300750", "300750.SZ"),
+        ("688981", "688981.SH"),
+        ("830799", "830799.BJ"),
+    ):
+        assert svc.add_item(raw).ticker == canonical
+
+    with pytest.raises(ValueError, match="already"):
+        svc.add_item("603259.SH")
+    for invalid in ("123456", "60325", "603259.SZ", "603259x"):
+        with pytest.raises(ValueError):
+            svc.add_item(invalid)
+
+
+@pytest.mark.unit
+def test_watchlist_can_fill_missing_name_on_resubmit(tmp_path):
+    svc = _setup_watchlist(
+        tmp_path,
+        profile_loader=lambda ticker: {"company_name": "药明康德", "industry": "医药"},
+    )
+    assert svc.add_item("603259").name == ""
+    filled = svc.add_item("603259.SH", fetch_profile=True)
+    assert filled.name == "药明康德"
+    assert filled.industry == "医药"
+    assert len(svc.list_items()) == 1
+
+
+@pytest.mark.unit
 def test_cli_watchlist_add_list_remove_and_fail_fast(tmp_path, monkeypatch):
     runner = CliRunner()
     monkeypatch.delenv("TRADER_DATA_DIR", raising=False)

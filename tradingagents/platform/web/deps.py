@@ -40,6 +40,10 @@ def get_account_service(request: Request) -> AccountService:
 
 def get_watchlist_service(request: Request) -> WatchlistService:
     loader = getattr(request.app.state, "profile_loader", None)
+    if loader is None:
+        from tradingagents.dataflows.vendors.ashare import load_security_profile
+
+        loader = load_security_profile
     return WatchlistService(get_paths(request).db_path, profile_loader=loader)
 
 

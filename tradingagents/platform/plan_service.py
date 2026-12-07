@@ -19,7 +19,7 @@ from tradingagents.platform.account_service import (
 )
 from tradingagents.platform.db import connect_db, transaction
 from tradingagents.platform.ledger import ZERO, quantize_2dp, replay_ledger, validate_iso_date
-from tradingagents.quant.ashare_rules import calc_buy_costs
+from tradingagents.quant.ashare_rules import calc_buy_costs, normalize_ashare_ticker
 from tradingagents.quant.models import PortfolioRiskConfig, StrategyConfig
 
 
@@ -350,7 +350,7 @@ class PlanService:
             params.append(status.strip().upper())
         if ticker:
             sql += " AND ticker = ?"
-            params.append(ticker.strip().upper())
+            params.append(normalize_ashare_ticker(ticker))
         if trade_date:
             sql += " AND trade_date = ?"
             params.append(validate_iso_date(trade_date, "trade_date"))
