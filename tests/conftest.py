@@ -62,11 +62,27 @@ def _no_network(request, monkeypatch):
     if request.node.get_closest_marker("integration"):
         return
 
+    orig_connect = socket.socket.connect
+    orig_connect_ex = socket.socket.connect_ex
+
+    def _is_loopback(address) -> bool:
+        return isinstance(address, tuple) and bool(address) and address[0] in ("127.0.0.1", "::1")
+
     def refuse(*args, **kwargs):
         raise OSError(f"test tried to reach the network: {args[1:] or kwargs}")
 
-    monkeypatch.setattr(socket.socket, "connect", refuse)
-    monkeypatch.setattr(socket.socket, "connect_ex", refuse)
+    def guarded_connect(self, address):
+        if _is_loopback(address):
+            return orig_connect(self, address)
+        refuse(self, address)
+
+    def guarded_connect_ex(self, address):
+        if _is_loopback(address):
+            return orig_connect_ex(self, address)
+        refuse(self, address)
+
+    monkeypatch.setattr(socket.socket, "connect", guarded_connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", guarded_connect_ex)
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: refuse(None, *a))
     # yfinance 的 HTTP 客户端使用 libcurl，不依赖 Python 的 socket。
     from curl_cffi import requests as curl_requests

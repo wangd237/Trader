@@ -538,5 +538,36 @@ def platform_scan(
     )
 
 
+@app.command("web")
+def platform_web(
+    host: str = typer.Option("127.0.0.1", "--host", help="Bind host (default: 127.0.0.1)"),
+    port: int = typer.Option(8000, "--port", help="Bind port (default: 8000)"),
+    data_dir: str | None = typer.Option(None, "--data-dir", help="Override TRADER_DATA_DIR"),
+):
+    """Start the local Trader Web workbench (FastAPI + built React SPA)."""
+    try:
+        paths = resolve_platform_paths(explicit_dir=data_dir)
+    except ConfigurationError as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]", soft_wrap=True)
+        raise typer.Exit(code=1) from None
+
+    try:
+        import uvicorn
+
+        from tradingagents.platform.web.app import create_app
+    except ImportError as exc:
+        console.print(
+            f"[red]Web dependencies missing ({escape(str(exc))}). Install with `pip install \"trader[platform]\"`.[/red]",
+            soft_wrap=True,
+        )
+        raise typer.Exit(code=1) from None
+
+    console.print(
+        f"[green]Starting Trader Web workbench at http://{host}:{port}[/green] (data_dir={paths.root})",
+        soft_wrap=True,
+    )
+    uvicorn.run(create_app(data_dir=paths.root), host=host, port=port)
+
+
 if __name__ == "__main__":
     app()
