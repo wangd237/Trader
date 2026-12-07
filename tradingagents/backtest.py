@@ -28,13 +28,19 @@ from tradingagents.quant.event_filter import assess_events
 from tradingagents.quant.indicators import compute_indicators
 from tradingagents.quant.models import (
     BacktestReport,
+    EventRiskLevel,
+    MarketRegime,
     PositionState,
     StrategyConfig,
     TradeAction,
     TradeRecord,
     TradeSignal,
 )
-from tradingagents.quant.risk_gate import apply_risk_gate
+from tradingagents.quant.risk_gate import (
+    apply_risk_gate,
+    evaluate_position_exit,
+    scale_position_levels_for_adj_factor,
+)
 from tradingagents.quant.signal_engine import evaluate_quant_signal
 
 
@@ -132,6 +138,7 @@ def _process_existing_position(
     bar_open: float,
     bar_high: float,
     bar_low: float,
+    bar_close: float,
     today_str: str,
     one_word_down: bool,
     pending_sell_signal: bool,
@@ -141,7 +148,7 @@ def _process_existing_position(
     cash: float,
     trades: list[TradeRecord],
 ) -> tuple[float, PositionState, _OpenTrade | None, bool]:
-    """Process T+1+ exits in conservative priority order; return updated state and cleared sell flag."""
+    """Process T+1+ exits via unified evaluate_position_exit; return updated state and cleared sell flag."""
     if pos.available_shares <= 0 or pos.entry_date == today_str:
         return cash, pos, open_trade, pending_sell_signal
 
@@ -169,7 +176,19 @@ def _process_existing_position(
         )
         return cash, pos, active, False
 
-    if pos.current_stop_loss is not None and bar_low <= pos.current_stop_loss:
+    eval_res = evaluate_position_exit(
+        pos,
+        raw_close=bar_close,
+        raw_high=bar_high,
+        raw_low=bar_low,
+        stock_regime=MarketRegime.BULL_TREND,
+        event_risk_level=EventRiskLevel.NONE,
+        atr14_raw=None,
+        config=cfg,
+        intraday_mode=True,
+    )
+
+    if eval_res.action == TradeAction.SELL and eval_res.exit_reason == "STOP_LOSS":
         raw_fill = min(bar_open, pos.current_stop_loss)
         exec_price = raw_fill * (1.0 - cfg.slippage)
         cash, pos, active = _sell_shares(
@@ -186,57 +205,82 @@ def _process_existing_position(
         return cash, pos, active, False
 
     active: _OpenTrade | None = open_trade
-    if not pos.tp1_hit and pos.tp1 is not None and bar_high >= pos.tp1:
+    if eval_res.action == TradeAction.SELL and eval_res.exit_reason == "TP1_FULL":
         exec_price = max(bar_open, pos.tp1) * (1.0 - cfg.slippage)
         active.tp1_executed = True
-        if pos.shares == 100:
-            cash, pos, active = _sell_shares(
-                shares_to_sell=100,
-                raw_exec_price=exec_price,
-                exit_date=today_str,
-                exit_reason="TP1_FULL",
-                cfg=cfg,
-                open_trade=active,
-                pos=pos,
-                cash=cash,
-                trades=trades,
-            )
-            return cash, pos, active, False
-
-        half_qty = int(math.floor((pos.shares / 2.0) / 100.0)) * 100
-        if half_qty >= 100:
-            cash, pos, active = _sell_shares(
-                shares_to_sell=half_qty,
-                raw_exec_price=exec_price,
-                exit_date=today_str,
-                exit_reason="TP1_PARTIAL",
-                cfg=cfg,
-                open_trade=active,
-                pos=pos,
-                cash=cash,
-                trades=trades,
-            )
-            breakeven = max(pos.current_stop_loss or 0.0, pos.entry_price or 0.0)
-            pos = pos.model_copy(
-                update={
-                    "tp1_hit": True,
-                    "current_stop_loss": breakeven,
-                }
-            )
-
-    if active is not None and pos.shares > 0 and pos.tp1_hit and pos.tp2 is not None and bar_high >= pos.tp2:
-        exec_price = max(bar_open, pos.tp2) * (1.0 - cfg.slippage)
         cash, pos, active = _sell_shares(
             shares_to_sell=pos.shares,
             raw_exec_price=exec_price,
             exit_date=today_str,
-            exit_reason="TP1_TP2",
+            exit_reason="TP1_FULL",
             cfg=cfg,
             open_trade=active,
             pos=pos,
             cash=cash,
             trades=trades,
         )
+        return cash, pos, active, False
+
+    if eval_res.action == TradeAction.REDUCE and eval_res.sell_shares >= 100:
+        exec_price = max(bar_open, pos.tp1) * (1.0 - cfg.slippage)
+        active.tp1_executed = True
+        cash, pos, active = _sell_shares(
+            shares_to_sell=eval_res.sell_shares,
+            raw_exec_price=exec_price,
+            exit_date=today_str,
+            exit_reason="TP1_PARTIAL",
+            cfg=cfg,
+            open_trade=active,
+            pos=pos,
+            cash=cash,
+            trades=trades,
+        )
+        pos = pos.model_copy(
+            update={
+                "tp1_hit": True,
+                "current_stop_loss": eval_res.new_stop_loss,
+            }
+        )
+        eval_tp2 = evaluate_position_exit(
+            pos,
+            raw_close=bar_close,
+            raw_high=bar_high,
+            raw_low=bar_low,
+            stock_regime=MarketRegime.BULL_TREND,
+            event_risk_level=EventRiskLevel.NONE,
+            atr14_raw=None,
+            config=cfg,
+            intraday_mode=True,
+        )
+        if eval_tp2.action == TradeAction.SELL and eval_tp2.exit_reason == "TP2_EXIT" and active is not None:
+            exec_price2 = max(bar_open, pos.tp2) * (1.0 - cfg.slippage)
+            cash, pos, active = _sell_shares(
+                shares_to_sell=pos.shares,
+                raw_exec_price=exec_price2,
+                exit_date=today_str,
+                exit_reason="TP1_TP2",
+                cfg=cfg,
+                open_trade=active,
+                pos=pos,
+                cash=cash,
+                trades=trades,
+            )
+        return cash, pos, active, False
+
+    if eval_res.action == TradeAction.SELL and eval_res.exit_reason == "TP2_EXIT":
+        exec_price = max(bar_open, pos.tp2) * (1.0 - cfg.slippage)
+        cash, pos, active = _sell_shares(
+            shares_to_sell=pos.shares,
+            raw_exec_price=exec_price,
+            exit_date=today_str,
+            exit_reason="TP1_TP2" if active.tp1_executed else "TP2_EXIT",
+            cfg=cfg,
+            open_trade=active,
+            pos=pos,
+            cash=cash,
+            trades=trades,
+        )
+        return cash, pos, active, False
 
     return cash, pos, active, False
 
@@ -246,6 +290,7 @@ def _try_execute_pending_buy(
     pending_buy: TradeSignal,
     bar_open: float,
     bar_high: float,
+    adj_factor: float | None,
     today_str: str,
     one_word_up: bool,
     cfg: StrategyConfig,
@@ -285,6 +330,7 @@ def _try_execute_pending_buy(
         tp1=pending_buy.tp1,
         tp2=pending_buy.tp2,
         highest_since_entry=bar_high,
+        last_adj_factor=adj_factor,
         holding_days=0,
         tp1_hit=False,
         entry_cost_total=costs.notional + costs.total_fee,
@@ -321,6 +367,8 @@ def _compute_report_metrics(
     has_open_position: bool,
     is_st: bool | None,
     open_trade_fees: float = 0.0,
+    stagnation_dates: list[str] | None = None,
+    stagnation_review_days: int = 20,
 ) -> BacktestReport:
     trading_days = len(equity_curve)
     final_equity = float(equity_curve[-1]["equity"]) if equity_curve else float(initial_capital)
@@ -384,6 +432,11 @@ def _compute_report_metrics(
         warnings.append("survivorship_bias_warning: historical backtest has no point-in-time ST/delisting table")
     if has_open_position:
         warnings.append("open_position_at_end_date: remaining shares marked to market at end_date")
+    if stagnation_dates:
+        warnings.append(
+            f"stagnation_warning: held >= {stagnation_review_days} trading days without profit "
+            f"(triggered on {len(stagnation_dates)} bar(s), first {stagnation_dates[0]})"
+        )
 
     return BacktestReport(
         ticker=ticker,
@@ -461,6 +514,7 @@ def run_backtest(
     trades: list[TradeRecord] = []
     equity_curve: list[dict[str, Any]] = []
     skipped_entries: list[dict[str, str]] = []
+    stagnation_dates: list[str] = []
 
     first_sim = sim_indices[0]
     bench_start = (
@@ -481,6 +535,14 @@ def run_backtest(
         bar_high = float(row["High"])
         bar_low = float(row["Low"])
         bar_close = float(row["Close"])
+        curr_adj = float(row["AdjFactor"]) if "AdjFactor" in row and pd.notna(row["AdjFactor"]) else None
+
+        if pos.shares > 0 and pos.last_adj_factor is not None and curr_adj is not None and abs(curr_adj - pos.last_adj_factor) > 1e-12:
+            pos = scale_position_levels_for_adj_factor(
+                pos,
+                prev_adj_factor=pos.last_adj_factor,
+                curr_adj_factor=curr_adj,
+            )
 
         prev_close = float(ind_df.loc[i - 1, "Close"]) if i > 0 else None
         one_word_up = False
@@ -496,6 +558,7 @@ def run_backtest(
                 bar_open=bar_open,
                 bar_high=bar_high,
                 bar_low=bar_low,
+                bar_close=bar_close,
                 today_str=today_str,
                 one_word_down=one_word_down,
                 pending_sell_signal=pending_sell_signal,
@@ -513,6 +576,7 @@ def run_backtest(
                     pending_buy=pending_buy,
                     bar_open=bar_open,
                     bar_high=bar_high,
+                    adj_factor=curr_adj,
                     today_str=today_str,
                     one_word_up=one_word_up,
                     cfg=cfg,
@@ -587,8 +651,11 @@ def run_backtest(
         else:
             if signal.action == TradeAction.SELL:
                 pending_sell_signal = True
-            elif signal.updated_position is not None:
+            elif signal.action == TradeAction.HOLD and signal.updated_position is not None:
                 pos = signal.updated_position
+                if pos.stagnation_warning:
+                    stagnation_dates.append(today_str)
+                    equity_curve[-1]["stagnation_warning"] = True
 
     return _compute_report_metrics(
         ticker=norm_ticker,
@@ -605,4 +672,6 @@ def run_backtest(
         has_open_position=pos.shares > 0,
         is_st=is_st,
         open_trade_fees=open_trade.total_fees if open_trade is not None else 0.0,
+        stagnation_dates=stagnation_dates,
+        stagnation_review_days=cfg.stagnation_review_days,
     )

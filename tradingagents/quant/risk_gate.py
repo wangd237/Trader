@@ -1,11 +1,19 @@
 """Deterministic 8-gate hard risk filter, ATR lot sizer, and PositionState machine."""
 from __future__ import annotations
 
-from tradingagents.quant.ashare_rules import calc_lot_shares_with_fee_reserve, round_price
+from decimal import ROUND_HALF_UP, Decimal
+
+from tradingagents.quant.ashare_rules import (
+    _to_finite_decimal,
+    _to_positive_decimal,
+    calc_lot_shares_with_fee_reserve,
+    round_price,
+)
 from tradingagents.quant.models import (
     EventAssessment,
     EventRiskLevel,
     MarketRegime,
+    PositionEvaluation,
     PositionState,
     QuantSignalDraft,
     RiskCheckResult,
@@ -217,6 +225,213 @@ def _evaluate_hard_gates(
     return checks, regime_scale, event_scale, warnings
 
 
+def scale_position_levels_for_adj_factor(
+    position: PositionState,
+    *,
+    prev_adj_factor: float | Decimal,
+    curr_adj_factor: float | Decimal,
+) -> PositionState:
+    """Scale stop/TP/highest anchors by prev_adj/curr_adj using Decimal ROUND_HALF_UP to 0.01."""
+    prev_dec = _to_positive_decimal(prev_adj_factor, "prev_adj_factor")
+    curr_dec = _to_positive_decimal(curr_adj_factor, "curr_adj_factor")
+    if prev_dec == curr_dec:
+        if position.last_adj_factor == float(curr_dec):
+            return position
+        return position.model_copy(update={"last_adj_factor": float(curr_dec)})
+
+    ratio = prev_dec / curr_dec
+    tick = Decimal("0.01")
+
+    def _scale(level: float | None) -> float | None:
+        if level is None:
+            return None
+        dec = _to_finite_decimal(level, "position_level")
+        return float((dec * ratio).quantize(tick, rounding=ROUND_HALF_UP))
+
+    return position.model_copy(
+        update={
+            "current_stop_loss": _scale(position.current_stop_loss),
+            "tp1": _scale(position.tp1),
+            "tp2": _scale(position.tp2),
+            "highest_since_entry": _scale(position.highest_since_entry),
+            "last_adj_factor": float(curr_dec),
+        }
+    )
+
+
+def evaluate_position_exit(
+    position: PositionState,
+    *,
+    raw_close: float,
+    raw_high: float | None = None,
+    raw_low: float | None = None,
+    stock_regime: MarketRegime = MarketRegime.BULL_TREND,
+    event_risk_level: EventRiskLevel = EventRiskLevel.NONE,
+    atr14_raw: float | None = None,
+    config: StrategyConfig | None = None,
+    intraday_mode: bool = False,
+) -> PositionEvaluation:
+    """Unified pure state machine for live Position Manager and daily backtest exits."""
+    if position.shares <= 0:
+        raise ValueError(f"Cannot evaluate position exit with shares={position.shares}")
+    _to_positive_decimal(raw_close, "raw_close")
+    cfg = config or StrategyConfig()
+
+    trigger_high = float(raw_high) if raw_high is not None else float(raw_close)
+    trigger_low = float(raw_low) if raw_low is not None else float(raw_close)
+    cur_stop = position.current_stop_loss
+    base_high = (
+        position.highest_since_entry
+        if position.highest_since_entry is not None
+        else (position.entry_price if position.entry_price is not None else trigger_high)
+    )
+    new_highest = max(base_high, trigger_high)
+
+    t1_warnings: list[str] = []
+    if position.available_shares < position.shares:
+        t1_warnings.append(
+            f"T+1 可卖股数限制: 总持仓 {position.shares} 股，当前可卖 {position.available_shares} 股"
+        )
+
+    # Priority 1: Forced full exit (VETO / Stop breach / BEAR_TREND / optional explicit max_holding_days)
+    exit_reasons: list[str] = []
+    reason_code = ""
+    if event_risk_level == EventRiskLevel.VETO:
+        exit_reasons.append("Event assessment VETO triggered forced exit")
+        reason_code = reason_code or "EVENT_VETO"
+    if cur_stop is not None:
+        stop_hit = trigger_low <= cur_stop if intraday_mode else raw_close < cur_stop
+        if stop_hit:
+            exit_reasons.append(
+                f"Low {trigger_low:.2f} <= stop {cur_stop:.2f}"
+                if intraday_mode
+                else f"Close {raw_close:.2f} < trailing stop {cur_stop:.2f}"
+            )
+            reason_code = reason_code or "STOP_LOSS"
+    if stock_regime == MarketRegime.BEAR_TREND:
+        exit_reasons.append("Stock regime deteriorated to BEAR_TREND")
+        reason_code = reason_code or "BEAR_TREND"
+    if cfg.max_holding_days is not None and position.holding_days >= cfg.max_holding_days:
+        exit_reasons.append(f"Holding days {position.holding_days} >= max {cfg.max_holding_days}")
+        reason_code = reason_code or "MAX_HOLDING_DAYS"
+
+    if exit_reasons:
+        return PositionEvaluation(
+            action=TradeAction.SELL,
+            sell_shares=position.available_shares,
+            exit_reason=reason_code,
+            reasons=exit_reasons,
+            warnings=exit_reasons + t1_warnings,
+            stagnation_warning=False,
+            new_stop_loss=cur_stop,
+            new_highest=new_highest,
+            tp1_hit=position.tp1_hit,
+            updated_position=position,
+        )
+
+    # Priority 2: TP1 partial or full take-profit
+    if not position.tp1_hit and position.tp1 is not None and trigger_high >= position.tp1:
+        if position.shares < 200:
+            reason = f"TP1 {position.tp1:.2f} reached with shares={position.shares} < 200; sell all"
+            return PositionEvaluation(
+                action=TradeAction.SELL,
+                sell_shares=position.available_shares,
+                exit_reason="TP1_FULL",
+                reasons=[reason],
+                warnings=[reason] + t1_warnings,
+                stagnation_warning=False,
+                new_stop_loss=cur_stop,
+                new_highest=new_highest,
+                tp1_hit=True,
+                updated_position=position,
+            )
+
+        half_qty = (position.shares // 200) * 100
+        avail_lots = (position.available_shares // 100) * 100
+        sell_qty = min(half_qty, avail_lots)
+        breakeven_candidates = [x for x in (cur_stop, position.entry_price) if x is not None]
+        new_stop = round_price(max(breakeven_candidates)) if breakeven_candidates else None
+        reason = (
+            f"TP1 {position.tp1:.2f} reached; reduce {sell_qty} shares and raise stop to "
+            f"{new_stop:.2f}"
+            if new_stop is not None
+            else f"TP1 {position.tp1:.2f} reached; reduce {sell_qty} shares"
+        )
+        updated_pos = position.model_copy(
+            update={
+                "tp1_hit": True,
+                "current_stop_loss": new_stop,
+                "highest_since_entry": new_highest,
+            }
+        )
+        return PositionEvaluation(
+            action=TradeAction.REDUCE,
+            sell_shares=sell_qty,
+            exit_reason="TP1_PARTIAL",
+            reasons=[reason],
+            warnings=[reason] + t1_warnings,
+            stagnation_warning=False,
+            new_stop_loss=new_stop,
+            new_highest=new_highest,
+            tp1_hit=True,
+            updated_position=updated_pos,
+        )
+
+    # Priority 3: TP2 full exit on remaining shares
+    if position.tp1_hit and position.tp2 is not None and trigger_high >= position.tp2:
+        reason = f"TP2 {position.tp2:.2f} reached; exit remaining shares"
+        return PositionEvaluation(
+            action=TradeAction.SELL,
+            sell_shares=position.available_shares,
+            exit_reason="TP2_EXIT",
+            reasons=[reason],
+            warnings=[reason] + t1_warnings,
+            stagnation_warning=False,
+            new_stop_loss=cur_stop,
+            new_highest=new_highest,
+            tp1_hit=True,
+            updated_position=position,
+        )
+
+    # Priority 4: HOLD with monotonic trailing stop & stagnation review warning
+    new_stop = cur_stop
+    if atr14_raw is not None and atr14_raw > 0:
+        candidate_stop = round_price(new_highest - cfg.atr_stop_mult * atr14_raw)
+        new_stop = max(cur_stop, candidate_stop) if cur_stop is not None else candidate_stop
+
+    stagnation = False
+    hold_warnings: list[str] = []
+    if (
+        position.holding_days >= cfg.stagnation_review_days
+        and position.entry_price is not None
+        and raw_close <= position.entry_price
+    ):
+        stagnation = True
+        hold_warnings.append(
+            f"低效持仓重估: 持仓已达 {position.holding_days} 个交易日且收盘价 {raw_close:.2f} <= 成本价 {position.entry_price:.2f}"
+        )
+
+    updated_pos = position.model_copy(
+        update={
+            "highest_since_entry": new_highest,
+            "current_stop_loss": new_stop,
+            "stagnation_warning": stagnation,
+        }
+    )
+    return PositionEvaluation(
+        action=TradeAction.HOLD,
+        sell_shares=0,
+        exit_reason="",
+        reasons=[],
+        warnings=hold_warnings,
+        stagnation_warning=stagnation,
+        new_stop_loss=new_stop,
+        new_highest=new_highest,
+        tp1_hit=position.tp1_hit,
+        updated_position=updated_pos,
+    )
+
+
 def _evaluate_holding_position(
     draft: QuantSignalDraft,
     event: EventAssessment,
@@ -225,27 +440,25 @@ def _evaluate_holding_position(
     checks: list[RiskCheckResult],
     warnings: list[str],
 ) -> TradeSignal:
-    cur_stop = pos.current_stop_loss if pos.current_stop_loss is not None else draft.stop_loss
-    base_high = pos.highest_since_entry if pos.highest_since_entry is not None else (pos.entry_price or draft.raw_high)
-    new_highest = max(base_high, draft.raw_high)
+    ev = evaluate_position_exit(
+        pos,
+        raw_close=draft.raw_close,
+        raw_high=draft.raw_high,
+        raw_low=draft.raw_low,
+        stock_regime=draft.stock_regime,
+        event_risk_level=event.event_risk_level,
+        atr14_raw=draft.atr14_raw,
+        config=cfg,
+        intraday_mode=False,
+    )
 
-    exit_reasons: list[str] = []
-    if event.event_risk_level == EventRiskLevel.VETO:
-        exit_reasons.append("Event assessment VETO triggered forced exit")
-    if cur_stop is not None and draft.raw_close < cur_stop:
-        exit_reasons.append(f"Close {draft.raw_close:.2f} < trailing stop {cur_stop:.2f}")
-    if draft.stock_regime == MarketRegime.BEAR_TREND:
-        exit_reasons.append("Stock regime deteriorated to BEAR_TREND")
-    if pos.holding_days >= cfg.max_holding_days:
-        exit_reasons.append(f"Holding days {pos.holding_days} >= max {cfg.max_holding_days}")
-
-    if exit_reasons:
+    if ev.action == TradeAction.SELL:
         checks.append(
             RiskCheckResult(
                 rule="position_sizing_check",
                 passed=True,
                 severity="WARN",
-                detail="Exit triggered for existing holding: " + "; ".join(exit_reasons),
+                detail="Exit triggered for existing holding: " + "; ".join(ev.reasons),
             )
         )
         return TradeSignal(
@@ -258,40 +471,68 @@ def _evaluate_holding_position(
             index_symbol=draft.index_symbol,
             entry_ref=pos.entry_price or draft.entry_ref,
             entry_upper=draft.entry_upper,
-            stop_loss=cur_stop,
+            stop_loss=ev.new_stop_loss,
             tp1=pos.tp1 or draft.tp1,
             tp2=pos.tp2 or draft.tp2,
             rr_ratio=draft.rr_ratio,
-            suggested_shares=pos.shares,
-            suggested_notional=round(pos.shares * draft.raw_close, 2),
+            suggested_shares=ev.sell_shares,
+            suggested_notional=round(ev.sell_shares * draft.raw_close, 2),
             position_pct=0.0,
             risk_amount=0.0,
             event_assessment=event,
             risk_checks=checks,
             blocking_reasons=[],
-            warnings=warnings + exit_reasons,
-            updated_position=pos,
+            warnings=warnings + ev.warnings,
+            updated_position=ev.updated_position,
             quant_draft=draft,
         )
 
-    # Hold & raise trailing stop monotonically
-    new_stop = cur_stop
-    if draft.atr14_raw is not None and draft.atr14_raw > 0:
-        candidate_stop = round_price(new_highest - cfg.atr_stop_mult * draft.atr14_raw)
-        new_stop = max(cur_stop, candidate_stop)
+    if ev.action == TradeAction.REDUCE:
+        checks.append(
+            RiskCheckResult(
+                rule="position_sizing_check",
+                passed=True,
+                severity="WARN",
+                detail="; ".join(ev.reasons),
+            )
+        )
+        return TradeSignal(
+            ticker=draft.ticker,
+            trade_date=draft.trade_date,
+            action=TradeAction.REDUCE,
+            setup_type=draft.setup_type,
+            stock_regime=draft.stock_regime,
+            market_regime=draft.market_regime,
+            index_symbol=draft.index_symbol,
+            entry_ref=pos.entry_price or draft.entry_ref,
+            entry_upper=draft.entry_upper,
+            stop_loss=ev.new_stop_loss,
+            tp1=pos.tp1 or draft.tp1,
+            tp2=pos.tp2 or draft.tp2,
+            rr_ratio=draft.rr_ratio,
+            suggested_shares=ev.sell_shares,
+            suggested_notional=round(ev.sell_shares * draft.raw_close, 2),
+            position_pct=0.0,
+            risk_amount=0.0,
+            event_assessment=event,
+            risk_checks=checks,
+            blocking_reasons=[],
+            warnings=warnings + ev.warnings,
+            updated_position=ev.updated_position,
+            quant_draft=draft,
+        )
 
-    updated_pos = pos.model_copy(
-        update={
-            "highest_since_entry": new_highest,
-            "current_stop_loss": new_stop,
-        }
-    )
+    before_str = f"{pos.current_stop_loss:.2f}" if pos.current_stop_loss is not None else "N/A"
+    after_str = f"{ev.new_stop_loss:.2f}" if ev.new_stop_loss is not None else "N/A"
+    detail = f"Hold {pos.shares} shares; trailing stop updated {before_str} -> {after_str}"
+    if ev.stagnation_warning:
+        detail = f"{detail}; 低效持仓重估 ({pos.holding_days}d)"
     checks.append(
         RiskCheckResult(
             rule="position_sizing_check",
             passed=True,
-            severity="INFO",
-            detail=f"Hold {pos.shares} shares; trailing stop updated {cur_stop:.2f} -> {new_stop:.2f}",
+            severity="WARN" if ev.stagnation_warning else "INFO",
+            detail=detail,
         )
     )
     return TradeSignal(
@@ -304,7 +545,7 @@ def _evaluate_holding_position(
         index_symbol=draft.index_symbol,
         entry_ref=pos.entry_price or draft.entry_ref,
         entry_upper=draft.entry_upper,
-        stop_loss=new_stop,
+        stop_loss=ev.new_stop_loss,
         tp1=pos.tp1 or draft.tp1,
         tp2=pos.tp2 or draft.tp2,
         rr_ratio=draft.rr_ratio,
@@ -315,8 +556,8 @@ def _evaluate_holding_position(
         event_assessment=event,
         risk_checks=checks,
         blocking_reasons=[],
-        warnings=warnings,
-        updated_position=updated_pos,
+        warnings=warnings + ev.warnings,
+        updated_position=ev.updated_position,
         quant_draft=draft,
     )
 

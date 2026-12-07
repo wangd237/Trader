@@ -40,6 +40,7 @@ class TradeAction(StrEnum):
 
     BUY = "BUY"
     HOLD = "HOLD"
+    REDUCE = "REDUCE"
     SELL = "SELL"
     NO_TRADE = "NO_TRADE"
 
@@ -69,7 +70,8 @@ class StrategyConfig(BaseModel):
     max_position_pct: float = Field(default=0.25, gt=0.0, le=1.0)
     range_regime_scale: float = Field(default=0.6, gt=0.0, le=1.0)
     high_event_risk_scale: float = Field(default=0.5, gt=0.0, le=1.0)
-    max_holding_days: int = Field(default=20, ge=1)
+    stagnation_review_days: int = Field(default=20, ge=1)
+    max_holding_days: int | None = Field(default=None, ge=1)
     default_capital: float = Field(default=100_000.0, gt=0.0)
 
     # Event & announcement filtering
@@ -102,10 +104,40 @@ class PositionState(BaseModel):
     tp1: float | None = None
     tp2: float | None = None
     highest_since_entry: float | None = None
+    last_adj_factor: float | None = None
     holding_days: int = Field(default=0, ge=0)
     tp1_hit: bool = False
     pending_forced_exit: bool = False
+    stagnation_warning: bool = False
     entry_cost_total: float = Field(default=0.0, ge=0.0)
+
+
+class PortfolioRiskConfig(BaseModel):
+    """Portfolio-level concentration and total risk exposure limits."""
+
+    model_config = ConfigDict(frozen=True)
+
+    max_total_position_pct: float = Field(default=0.80, gt=0.0, le=1.0)
+    max_single_position_pct: float = Field(default=0.25, gt=0.0, le=1.0)
+    max_industry_pct: float = Field(default=0.35, gt=0.0, le=1.0)
+    max_portfolio_risk_pct: float = Field(default=0.06, gt=0.0, le=1.0)
+
+
+class PositionEvaluation(BaseModel):
+    """Unified deterministic exit/hold evaluation shared by live RiskGate and backtest."""
+
+    model_config = ConfigDict(frozen=True)
+
+    action: TradeAction
+    sell_shares: int = Field(default=0, ge=0)
+    exit_reason: str = ""
+    reasons: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    stagnation_warning: bool = False
+    new_stop_loss: float | None = None
+    new_highest: float | None = None
+    tp1_hit: bool = False
+    updated_position: PositionState
 
 
 class QuantSignalDraft(BaseModel):

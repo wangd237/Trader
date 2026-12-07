@@ -196,8 +196,8 @@ def test_holding_position_state_machine_hold_trailing_and_sell_triggers():
         entry_date="2026-09-20",
         entry_price=19.0,
         current_stop_loss=18.0,
-        tp1=21.0,
-        tp2=22.5,
+        tp1=24.0,
+        tp2=26.0,
         highest_since_entry=20.0,
         holding_days=5,
     )
@@ -225,7 +225,7 @@ def test_holding_position_state_machine_hold_trailing_and_sell_triggers():
     assert sig_hold_flat.action == TradeAction.HOLD
     assert sig_hold_flat.updated_position.current_stop_loss == pytest.approx(20.3)
 
-    # 3. 四个 SELL 触发条件：Close < stop / BEAR_TREND / Event VETO / holding_days >= 20
+    # 3. 三个 SELL 触发条件：Close < stop / BEAR_TREND / Event VETO
     assert apply_risk_gate(_draft(raw_close=20.2), _event(), position=pos_raised, is_st=False).action == TradeAction.SELL
     assert apply_risk_gate(
         _draft(stock_regime=MarketRegime.BEAR_TREND, raw_close=21.0),
@@ -239,9 +239,37 @@ def test_holding_position_state_machine_hold_trailing_and_sell_triggers():
         position=pos_raised,
         is_st=False,
     ).action == TradeAction.SELL
-    assert apply_risk_gate(
-        _draft(raw_close=21.0),
+
+    # 4. 取消默认 20 天强平：持仓满 20 天且未盈利时 HOLD 并产出 stagnation_warning
+    sig_stag = apply_risk_gate(
+        _draft(raw_high=19.2, raw_close=18.9, atr14_raw=0.4),
         _event(),
-        position=pos_raised.model_copy(update={"holding_days": 20}),
+        position=pos.model_copy(update={"holding_days": 20, "current_stop_loss": 18.0}),
         is_st=False,
-    ).action == TradeAction.SELL
+    )
+    assert sig_stag.action == TradeAction.HOLD
+    assert sig_stag.updated_position is not None
+    assert sig_stag.updated_position.stagnation_warning is True
+    assert any("低效持仓重估" in w for w in sig_stag.warnings)
+
+    # 5. TP1 触发减半 + 保本止损，TP2 触发全平
+    sig_tp1 = apply_risk_gate(
+        _draft(raw_high=24.2, raw_close=24.0, atr14_raw=0.6),
+        _event(),
+        position=pos,
+        is_st=False,
+    )
+    assert sig_tp1.action == TradeAction.REDUCE
+    assert sig_tp1.suggested_shares == 200
+    assert sig_tp1.updated_position is not None
+    assert sig_tp1.updated_position.tp1_hit is True
+    assert sig_tp1.updated_position.current_stop_loss == pytest.approx(19.0)
+
+    sig_tp2 = apply_risk_gate(
+        _draft(raw_high=26.2, raw_close=26.0, atr14_raw=0.6),
+        _event(),
+        position=sig_tp1.updated_position.model_copy(update={"shares": 300, "available_shares": 300}),
+        is_st=False,
+    )
+    assert sig_tp2.action == TradeAction.SELL
+    assert sig_tp2.suggested_shares == 300

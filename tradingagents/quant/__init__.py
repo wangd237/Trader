@@ -34,6 +34,8 @@ from tradingagents.quant.models import (
     EventAssessment,
     EventRiskLevel,
     MarketRegime,
+    PortfolioRiskConfig,
+    PositionEvaluation,
     PositionState,
     QuantSignalDraft,
     RiskCheckResult,
@@ -42,7 +44,11 @@ from tradingagents.quant.models import (
     TradeRecord,
     TradeSignal,
 )
-from tradingagents.quant.risk_gate import apply_risk_gate
+from tradingagents.quant.risk_gate import (
+    apply_risk_gate,
+    evaluate_position_exit,
+    scale_position_levels_for_adj_factor,
+)
 from tradingagents.quant.signal_engine import classify_regime, evaluate_quant_signal
 
 __all__ = [
@@ -54,6 +60,8 @@ __all__ = [
     "EventAssessment",
     "EventRiskLevel",
     "MarketRegime",
+    "PortfolioRiskConfig",
+    "PositionEvaluation",
     "PositionState",
     "QuantSignalDraft",
     "RiskCheckResult",
@@ -74,6 +82,7 @@ __all__ = [
     "classify_regime",
     "compute_index_indicators",
     "compute_indicators",
+    "evaluate_position_exit",
     "evaluate_quant_signal",
     "hfq_to_raw",
     "is_limit_down",
@@ -87,4 +96,5 @@ __all__ = [
     "round_lot_shares",
     "round_price",
     "round_price_decimal",
+    "scale_position_levels_for_adj_factor",
 ]
