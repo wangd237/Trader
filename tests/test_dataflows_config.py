@@ -20,7 +20,7 @@ class DataflowsConfigIsolationTests(unittest.TestCase):
         cfg["tool_vendors"]["get_stock_data"] = "alpha_vantage"
 
         fresh = get_config()
-        self.assertEqual(fresh["data_vendors"]["core_stock_apis"], "ashare")
+        self.assertEqual(fresh["data_vendors"]["core_stock_apis"], "yfinance")
         self.assertNotIn("get_stock_data", fresh["tool_vendors"])
 
     def test_set_config_does_not_alias_caller_nested_dicts(self):
@@ -48,9 +48,9 @@ class DataflowsConfigIsolationTests(unittest.TestCase):
 
         fresh = get_config()
         self.assertEqual(fresh["data_vendors"]["core_stock_apis"], "alpha_vantage")
-        self.assertEqual(fresh["data_vendors"]["technical_indicators"], "ashare")
-        self.assertEqual(fresh["data_vendors"]["fundamental_data"], "ashare")
-        self.assertEqual(fresh["data_vendors"]["news_data"], "cn_news")
+        self.assertEqual(fresh["data_vendors"]["technical_indicators"], "yfinance")
+        self.assertEqual(fresh["data_vendors"]["fundamental_data"], "sec_edgar,yfinance")
+        self.assertEqual(fresh["data_vendors"]["news_data"], "cn_news,yfinance")
 
     def test_nested_dict_updates_merge_one_level_deep(self):
         set_config({"tool_vendors": {"get_stock_data": "alpha_vantage"}})
@@ -91,11 +91,11 @@ def test_a_run_reads_its_own_graphs_vendors_not_the_last_graph_built():
     """如果构造 Graph 时修改全局配置并执行合并，
     随后创建的默认 Graph 可能错误继承前一个 Graph 的提供商。"""
     first = copy.deepcopy(default_config.DEFAULT_CONFIG)
-    first["tool_vendors"] = {"get_balance_sheet": "alpha_vantage"}
+    first["tool_vendors"] = {"get_balance_sheet": "sec_edgar,yfinance"}
     set_config(first)                                   # graph A is built
     second = _graph(copy.deepcopy(default_config.DEFAULT_CONFIG))
 
-    assert _vendors_seen_by_a_run(second) == ["ashare"]
+    assert _vendors_seen_by_a_run(second) == ["sec_edgar,yfinance"]
 
 
 @pytest.mark.unit
@@ -140,6 +140,25 @@ def test_concurrent_runs_each_read_their_own_config():
 
 
 @pytest.mark.unit
+def test_settling_reads_the_graphs_own_config(monkeypatch):
+    from tradingagents.dataflows.router import get_vendor
+
+    config = copy.deepcopy(default_config.DEFAULT_CONFIG)
+    config["tool_vendors"] = {"get_stock_data": "alpha_vantage"}
+    graph = _graph(config)
+    graph.memory_log = graph.reflector = None      # the settlement below is a stand-in
+    seen = []
+    from tradingagents.memory import settlement
+
+    monkeypatch.setattr(settlement, "settle_pending",
+                        lambda *a: seen.append(get_vendor("core_stock_apis", "get_stock_data")))
+
+    graph.settle_pending("AAPL")
+
+    assert seen == ["alpha_vantage"]
+
+
+@pytest.mark.unit
 def test_tools_inside_a_langgraph_run_see_the_run_config():
     """依赖 LangGraph 将调用方的运行上下文传递到工具调用。"""
     from langchain_core.messages import AIMessage
@@ -179,6 +198,6 @@ def test_a_run_config_missing_a_newer_key_still_reads_the_default():
     from tradingagents.dataflows.config import get_config, run_config
 
     config = copy.deepcopy(default_config.DEFAULT_CONFIG)
-    del config["max_recur_limit"]
+    del config["news_article_limit"]
     with run_config(config):
-        assert get_config()["max_recur_limit"] == default_config.DEFAULT_CONFIG["max_recur_limit"]
+        assert get_config()["news_article_limit"] == default_config.DEFAULT_CONFIG["news_article_limit"]

@@ -196,16 +196,17 @@ class TestCheckpointSignature(unittest.TestCase):
         from tradingagents.graph.trading_graph import TradingAgentsGraph
 
         g = object.__new__(TradingAgentsGraph)
-        base_config = {"use_llm": False, "strategy": {"min_rr": 1.5}, "llm_provider": "openai",
+        g.selected_analysts = ("market", "news")
+        base_config = {"max_debate_rounds": 1, "max_risk_discuss_rounds": 1, "llm_provider": "openai",
                        "quick_think_llm": "q", "deep_think_llm": "d", "output_language": "English",
-                       "data_vendors": {"core_stock_apis": "ashare"}, "tool_vendors": {}}
+                       "data_vendors": {"core_stock_apis": "yfinance"}, "tool_vendors": {}}
         g.config = dict(base_config)
         base = g._run_signature("stock")
         for key, value in (("llm_provider", "google"), ("quick_think_llm", "q2"), ("deep_think_llm", "d2"),
                            ("output_language", "Deutsch"),
                            ("data_vendors", {"core_stock_apis": "alpha_vantage"}),
                            ("tool_vendors", {"get_news": "alpha_vantage"}),
-                           ("backend_url", "http://other-endpoint/v1"), ("strategy", {"min_rr": 2.0}),
+                           ("backend_url", "http://other-endpoint/v1"), ("max_tool_rounds", 30),
                            ("temperature", 0.2), ("openai_reasoning_effort", "high")):
             g.config = {**base_config, key: value}
             self.assertNotEqual(base, g._run_signature("stock"), key)
@@ -220,18 +221,26 @@ class TestCheckpointSignature(unittest.TestCase):
     def test_run_signature_captures_graph_shape(self):
         from tradingagents.graph.trading_graph import TradingAgentsGraph
 
+        # 构造轻量实例，直接测试纯辅助方法，跳过复杂的 __init__。
         g = object.__new__(TradingAgentsGraph)
-        g.config = {"use_llm": False, "strategy": {"min_rr": 1.5}}
+        g.selected_analysts = ("market", "news")
+        g.config = {"max_debate_rounds": 1, "max_risk_discuss_rounds": 1}
         base = g._run_signature("stock")
 
         self.assertNotEqual(base, g._run_signature("crypto"))     # asset mode
-        g.config = {"use_llm": True, "strategy": {"min_rr": 1.5}}
-        self.assertNotEqual(base, g._run_signature("stock"))      # use_llm toggle
-        g.config = {"use_llm": False, "strategy": {"min_rr": 2.0}}
-        self.assertNotEqual(base, g._run_signature("stock"))      # strategy config
-        g.config = {"use_llm": False, "strategy": {"min_rr": 1.5}}
+        g.selected_analysts = ("market",)
+        self.assertNotEqual(base, g._run_signature("stock"))      # analyst selection
+        g.selected_analysts = ("market", "news")
+        g.config = {"max_debate_rounds": 3, "max_risk_discuss_rounds": 1}
+        self.assertNotEqual(base, g._run_signature("stock"))      # debate depth
+        g.config = {"max_debate_rounds": 1, "max_risk_discuss_rounds": 5}
+        self.assertNotEqual(base, g._run_signature("stock"))      # risk depth
+        # 相同输入应产生稳定一致的结果。
+        g.config = {"max_debate_rounds": 1, "max_risk_discuss_rounds": 1}
         self.assertEqual(base, g._run_signature("stock"))
-        self.assertIn("quant=4node", base)
+        # 串行拓扑中生成的检查点不能被并行拓扑恢复：
+        # 旧检查点可能留下新图中不存在的待执行节点，导致汇合节点永不触发。
+        self.assertIn("analysts=parallel", base)
 
 
 if __name__ == "__main__":

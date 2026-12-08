@@ -46,14 +46,14 @@ def test_unified_overrides_legacy_tiers_but_not_unrelated_settings(monkeypatch):
     monkeypatch.setenv("TRADINGAGENTS_LLM_PROVIDER", "google")
     monkeypatch.setenv("TRADINGAGENTS_QUICK_THINK_LLM", "old")
     monkeypatch.setenv("TRADINGAGENTS_DEEP_THINK_PROVIDER", "anthropic")
-    monkeypatch.setenv("TRADINGAGENTS_MAX_RECUR_LIMIT", "150")
+    monkeypatch.setenv("TRADINGAGENTS_MAX_DEBATE_ROUNDS", "3")
     set_three(monkeypatch, model="deepseek-reasoner")
     cfg = build_default_config()
     assert cfg["unified_llm"] is True
     assert cfg["llm_provider"] == "deepseek"
     assert cfg["quick_think_llm"] == cfg["deep_think_llm"] == "deepseek-reasoner"
     assert cfg["quick_think_provider"] is cfg["deep_think_provider"] is None
-    assert cfg["max_recur_limit"] == 150
+    assert cfg["max_debate_rounds"] == 3
     assert "test-key" not in str(cfg)
 
 
@@ -133,21 +133,3 @@ def test_legacy_mode_is_preserved():
 def test_fake_host_not_mistaken_for_official(monkeypatch):
     set_three(monkeypatch, "https://api.deepseek.com.attacker.test/v1")
     assert resolve_unified()[0] == "openai_compatible"
-
-
-@pytest.mark.unit
-def test_env_example_exposes_llm_settings_and_opt_in_langsmith_tracing():
-    from pathlib import Path
-
-    env_file = Path(__file__).resolve().parents[1] / ".env.example"
-    lines = env_file.read_text(encoding="utf-8").splitlines()
-    settings = dict(
-        line.split("=", 1) for line in lines if line.strip() and not line.startswith("#")
-    )
-    assert list(settings) == [
-        "LLM_API_KEY", "LLM_MODEL", "LLM_BASE_URL",
-        "TRADINGAGENTS_OUTPUT_LANGUAGE", "TRADINGAGENTS_RESULTS_DIR",
-        "LANGSMITH_TRACING", "LANGSMITH_API_KEY", "LANGSMITH_PROJECT",
-    ]
-    assert settings["LLM_API_KEY"] == ""
-

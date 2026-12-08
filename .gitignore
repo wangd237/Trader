@@ -147,10 +147,6 @@ activemq-data/
 # SageMath parsed files
 *.sage.py
 
-# Local Web frontend build & dependencies
-web/dist/
-web/node_modules/
-
 # Environments
 .env
 .envrc

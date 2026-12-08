@@ -76,22 +76,26 @@ def test_load_reads_a_valid_file(tmp_path):
 def _bare_graph(tmp_path):
     from tradingagents.graph.propagation import Propagator
     from tradingagents.graph.trading_graph import TradingAgentsGraph
-    from tradingagents.quant.models import StrategyConfig
+    from tradingagents.memory import TradingMemoryLog
 
     graph = object.__new__(TradingAgentsGraph)
-    graph.config = {"use_llm": False, "data_cache_dir": str(tmp_path), "results_dir": str(tmp_path)}
-    graph.use_llm = False
-    graph.strategy_config = StrategyConfig()
+    graph.config = {"memory_log_path": str(tmp_path / "m.md"), "max_debate_rounds": 1,
+                    "max_risk_discuss_rounds": 1}
+    graph.memory_log = TradingMemoryLog(graph.config)
     graph.propagator = Propagator()
+    graph.selected_analysts = ["market"]
+    graph.settle_pending = lambda t: None
+    graph.resolve_instrument_context = lambda t, a="stock", d=None: ""
+    graph._memory_as_of = lambda d: None
     return graph
 
 
 @pytest.mark.unit
 def test_create_run_state_renders_the_portfolio_once(tmp_path):
     graph = _bare_graph(tmp_path)
-    state = graph.create_run_state("600519.SH", "2026-08-14", portfolio=PortfolioContext.model_validate(HOLDING))
-    assert "25,000" in state["portfolio_context"]
-    assert graph.create_run_state("600519.SH", "2026-08-14")["portfolio_context"] == ""
+    state = graph.create_run_state("AAPL", "2026-08-14", portfolio=PortfolioContext.model_validate(HOLDING))
+    assert "120" in state["portfolio_context"]
+    assert graph.create_run_state("AAPL", "2026-08-14")["portfolio_context"] == ""
 
 
 @pytest.mark.unit
@@ -104,42 +108,89 @@ def test_checkpoint_signature_changes_with_the_portfolio(tmp_path):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("module, factory", [
+    ("tradingagents.agents.trader.trader", "create_trader"),
+    ("tradingagents.agents.managers.portfolio_manager", "create_portfolio_manager"),
+    ("tradingagents.agents.risk_mgmt.aggressive_debator", "create_aggressive_debator"),
+    ("tradingagents.agents.risk_mgmt.conservative_debator", "create_conservative_debator"),
+    ("tradingagents.agents.risk_mgmt.neutral_debator", "create_neutral_debator"),
+])
+def test_decision_agents_see_the_portfolio(module, factory, monkeypatch):
+    """每个决策 Agent 的 Prompt 都应携带持仓区块。"""
+    import importlib
+
+    mod = importlib.import_module(module)
+    seen = []
+
+    class _LLM:
+        def invoke(self, prompt, *a, **k):
+            seen.append(prompt if isinstance(prompt, str) else json.dumps(str(prompt)))
+            from langchain_core.messages import AIMessage
+            return AIMessage("Rating: Hold\n\nnothing to do")
+
+        def with_structured_output(self, *a, **k):
+            raise NotImplementedError  # force the free-text path
+
+    state = {
+        "company_of_interest": "AAPL", "trade_date": "2026-08-14", "asset_type": "stock",
+        "instrument_context": "", "market_report": "M", "sentiment_report": "S",
+        "news_report": "N", "fundamentals_report": "F", "investment_plan": "P",
+        "trader_investment_plan": "T", "past_context": "",
+        "portfolio_context": "PORTFOLIO_BLOCK_MARKER",
+        "investment_debate_state": {"history": "", "count": 0},
+        "risk_debate_state": {"history": "", "latest_speaker": "", "count": 0,
+                              "aggressive_history": "", "conservative_history": "", "neutral_history": "",
+                              "current_aggressive_response": "", "current_conservative_response": "",
+                              "current_neutral_response": ""},
+    }
+    node = getattr(mod, factory)(_LLM())
+    node(state)
+    assert any("PORTFOLIO_BLOCK_MARKER" in p for p in seen), f"{factory} prompt lacks the portfolio block"
+
+
+@pytest.mark.unit
+def test_research_team_stays_blind_to_the_portfolio():
+    import inspect
+
+    from tradingagents.agents.researchers import bear_researcher, bull_researcher
+    for mod in (bull_researcher, bear_researcher):
+        assert "portfolio_context" not in inspect.getsource(mod)
+
+
+@pytest.mark.unit
 def test_completed_run_clears_the_checkpoint_it_wrote(tmp_path, monkeypatch):
-    """清理检查点时必须使用与生成检查点相同的持仓签名。"""
+    """清理检查点时必须使用与生成检查点相同的持仓签名。
+    否则旧检查点未被清除，下次相同调用可能直接恢复旧决策。"""
     import tradingagents.graph.trading_graph as tg
-    from tradingagents.quant.models import (
-        EventAssessment,
-        EventRiskLevel,
-        MarketRegime,
-        TradeAction,
-        TradeSignal,
-    )
 
     graph = _bare_graph(tmp_path)
-    graph.config.update({"checkpoint_enabled": True, "data_cache_dir": str(tmp_path), "results_dir": str(tmp_path)})
+    graph.config.update({"checkpoint_enabled": True, "data_cache_dir": str(tmp_path),
+                         "results_dir": str(tmp_path)})
     graph.debug = False
     graph._resuming = False
     graph.propagator.get_graph_args = lambda callbacks=None: {}
     graph._log_state = lambda *a, **k: None
-    sig = TradeSignal(
-        ticker="AAPL",
-        trade_date="2026-08-14",
-        action=TradeAction.HOLD,
-        stock_regime=MarketRegime.RANGE,
-        market_regime=MarketRegime.RANGE,
-        index_symbol="000300.SH",
-        event_assessment=EventAssessment(ticker="AAPL", trade_date="2026-08-14", event_risk_level=EventRiskLevel.NONE),
-    )
-    graph.graph = type("G", (), {"invoke": lambda self, i, **k: {"ticker": "AAPL", "trade_signal": sig}})()
+    graph.graph = type("G", (), {"invoke": lambda self, i, **k: {"final_trade_decision": "Rating: Hold\n\nx", "final_rating": "Hold"}})()
     book = PortfolioContext.model_validate(HOLDING)
 
-    written = graph._run_signature("stock", book)
+    written = graph._run_signature("stock", book)  # what begin_checkpoint keys on
     cleared = []
     monkeypatch.setattr(tg, "clear_checkpoint", lambda d, t, dt, signature: cleared.append(signature))
 
-    graph._run_graph("AAPL", "2026-08-14", portfolio=book, checkpoint_thread_id=None)
+    graph._run_graph("AAPL", "2026-08-14", "stock", checkpoint_thread_id=None, portfolio=book)
 
     assert cleared == [written]
+
+
+@pytest.mark.unit
+def test_research_layer_sizes_against_a_standard_allocation():
+    """研究团队不读取已有仓位，研究计划不能承诺相对仓位的加减仓比例，
+    只能按照标准资产配置讨论。"""
+    from tradingagents.agents.schemas import ResearchPlan
+
+    description = ResearchPlan.model_fields["strategic_actions"].description
+    assert "standard allocation" in description
+    assert "does not see the caller's holdings" in description
 
 
 @pytest.mark.unit

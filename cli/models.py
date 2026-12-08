@@ -1,11 +1,14 @@
-"""CLI models for the A-share quantitative signal and backtest runner."""
-from __future__ import annotations
-
 from enum import StrEnum
 
 
-class AnalysisMode(StrEnum):
-    """Execution mode for EventCatalyst node."""
+class AnalystType(StrEnum):
+    MARKET = "market"
+    # 序列化标识保持 "social"，兼容旧配置和字符串键调用者。
+    SOCIAL = "social"
+    NEWS = "news"
+    FUNDAMENTALS = "fundamentals"
 
-    QUANT = "quant"
-    LLM = "llm"
+
+class AssetType(StrEnum):
+    STOCK = "stock"
+    CRYPTO = "crypto"

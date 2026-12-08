@@ -1,32 +1,78 @@
-"""Structured LangGraph state contract for the 4-node A-share quant pipeline."""
-from __future__ import annotations
+from typing import Annotated
 
-from typing import Annotated, Any
-
+from langgraph.graph import MessagesState
 from typing_extensions import TypedDict
 
-from tradingagents.quant.models import (
-    EventAssessment,
-    PositionState,
-    QuantSignalDraft,
-    TradeSignal,
-)
+
+# 研究团队状态。
+class InvestDebateState(TypedDict):
+    bull_history: Annotated[
+        str, "Bullish Conversation history"
+    ]
+    bear_history: Annotated[
+        str, "Bearish Conversation history"
+    ]
+    history: Annotated[str, "Conversation history"]
+    current_response: Annotated[str, "Latest response"]
+    count: Annotated[int, "Length of the current conversation"]
 
 
-class AgentState(TypedDict, total=False):
-    ticker: Annotated[str, "A-share ticker symbol, e.g. 600519.SH"]
-    trade_date: Annotated[str, "EOD analysis date YYYY-MM-DD"]
-    capital: Annotated[float, "Total equity budget in RMB"]
-    available_cash: Annotated[float, "Available cash in RMB"]
-    portfolio_context: Annotated[str, "Rendered caller portfolio summary"]
-    position_state: Annotated[PositionState | None, "Existing PositionState for ticker"]
-    use_llm: Annotated[bool, "Whether EventCatalyst invokes single-call LLM"]
-    historical_mode: Annotated[bool, "True when historical PIT ST data is unavailable"]
-    is_st: Annotated[bool | None, "Security ST/*ST/delisting flag"]
-    company_name: Annotated[str, "Resolved company short name"]
-    industry: Annotated[str, "Industry classification"]
-    index_symbol: Annotated[str, "Matched A-share benchmark index"]
-    market_bundle: Annotated[dict[str, Any], "Preloaded dual stock OHLCV, index OHLCV, and disclosures"]
-    quant_draft: Annotated[QuantSignalDraft | None, "Deterministic QuantSignalDraft"]
-    event_assessment: Annotated[EventAssessment | None, "Event risk and catalyst assessment"]
-    trade_signal: Annotated[TradeSignal | None, "Final RiskGate TradeSignal output"]
+# 风险管理团队状态。
+class RiskDebateState(TypedDict):
+    aggressive_history: Annotated[
+        str, "Aggressive Agent's Conversation history"
+    ]
+    conservative_history: Annotated[
+        str, "Conservative Agent's Conversation history"
+    ]
+    neutral_history: Annotated[
+        str, "Neutral Agent's Conversation history"
+    ]
+    history: Annotated[str, "Conversation history"]
+    latest_speaker: Annotated[str, "Analyst that spoke last"]
+    current_aggressive_response: Annotated[
+        str, "Latest response by the aggressive analyst"
+    ]
+    current_conservative_response: Annotated[
+        str, "Latest response by the conservative analyst"
+    ]
+    current_neutral_response: Annotated[
+        str, "Latest response by the neutral analyst"
+    ]
+    count: Annotated[int, "Length of the current conversation"]
+
+
+class AgentState(MessagesState):
+    company_of_interest: Annotated[str, "Company that we are interested in trading"]
+    asset_type: Annotated[str, "Asset type under analysis such as stock or crypto"]
+    instrument_context: Annotated[str, "Deterministic ticker identity resolved at run start"]
+    trade_date: Annotated[str, "The analysis date; data is served as of it"]
+
+    # 研究阶段。
+    market_report: Annotated[str, "Report from the Market Analyst"]
+    sentiment_report: Annotated[str, "Report from the Sentiment Analyst"]
+    news_report: Annotated[str, "Report from the News Analyst on company and world news"]
+    fundamentals_report: Annotated[str, "Report from the Fundamentals Analyst"]
+    research_evidence: Annotated[str, "Verified shared evidence excerpts for debate agents"]
+    research_evidence_status: Annotated[str, "ready or fallback; source reports remain untouched"]
+    research_evidence_error: Annotated[str, "Short machine-readable fallback reason, empty on success"]
+
+    # 研究团队辩论阶段。
+    investment_debate_state: Annotated[
+        InvestDebateState, "Current state of the debate on if to invest or not"
+    ]
+    investment_plan: Annotated[str, "Investment plan from the Research Manager"]
+
+    trader_investment_plan: Annotated[str, "Transaction proposal from the Trader"]
+
+    # 风险管理团队讨论阶段。
+    risk_debate_state: Annotated[
+        RiskDebateState, "Current state of the debate on evaluating risk"
+    ]
+
+    ## 组合经理最终决策+记忆模块
+    final_trade_decision: Annotated[str, "Final decision from the Portfolio Manager"]
+    final_rating: Annotated[str, "The Portfolio Manager's 5-tier rating, or REVIEW when it has none"]
+    past_context: Annotated[str, "Memory log context for the Portfolio Manager (same-ticker decisions + cross-ticker lessons), written by the Memory Log step"]
+    memory_note: Annotated[str, "What the Memory Log step could not settle or read this run, for the report; empty when all went well"]
+    portfolio_context: Annotated[str, "Caller-supplied holdings and cash, rendered at run start; empty when not provided"]

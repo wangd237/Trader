@@ -1,58 +1,77 @@
-"""Initial state construction and graph invocation args for the 4-node quant pipeline."""
-from __future__ import annotations
-
 from typing import Any
 
-from tradingagents.quant.models import PositionState
+from tradingagents.agents.state import InvestDebateState, RiskDebateState
 
 
 class Propagator:
-    """负责量化工作流初始状态的构建与图参数组装。"""
+    """负责图中状态的初始化与传播。"""
 
-    def __init__(self, max_recur_limit: int = 100):
+    def __init__(self, max_recur_limit=100):
+        """使用配置参数初始化。"""
         self.max_recur_limit = max_recur_limit
 
     def create_initial_state(
         self,
-        ticker: str,
+        company_name: str,
         trade_date: str,
-        *,
-        capital: float = 100_000.0,
-        available_cash: float | None = None,
+        asset_type: str = "stock",
+        past_context: str = "",
+        instrument_context: str = "",
         portfolio_context: str = "",
-        position_state: PositionState | None = None,
-        use_llm: bool = False,
-        market_bundle: dict[str, Any] | None = None,
-        is_st: bool | None = None,
-        historical_mode: bool = False,
     ) -> dict[str, Any]:
-        """创建 4 节点量化图初始状态。"""
-        norm_ticker = ticker.strip().upper()
-        cash = float(available_cash) if available_cash is not None else float(capital)
-        state: dict[str, Any] = {
-            "ticker": norm_ticker,
+        """创建 Agent Graph 的初始状态。
+
+        ``instrument_context`` 是运行开始时解析一次的确定性标的身份信息
+        （见 ``TradingAgentsGraph.resolve_instrument_context``）。
+        若该值为空，Agent 将通过 ``get_instrument_context_from_state``
+        退回到仅使用 ticker 的上下文。"""
+        return {
+            "messages": [("human", company_name)],
+            "company_of_interest": company_name,
+            "asset_type": asset_type,
+            "instrument_context": instrument_context,
             "trade_date": str(trade_date),
-            "capital": float(capital),
-            "available_cash": cash,
+            "past_context": past_context,
+            "memory_note": "",
             "portfolio_context": portfolio_context,
-            "position_state": position_state or PositionState(ticker=norm_ticker),
-            "use_llm": bool(use_llm),
-            "historical_mode": bool(historical_mode),
-            "is_st": is_st,
-            "company_name": "",
-            "industry": "",
-            "index_symbol": "",
-            "quant_draft": None,
-            "event_assessment": None,
-            "trade_signal": None,
+            "investment_debate_state": InvestDebateState(
+                {
+                    "bull_history": "",
+                    "bear_history": "",
+                    "history": "",
+                    "current_response": "",
+                    "count": 0,
+                }
+            ),
+            "risk_debate_state": RiskDebateState(
+                {
+                    "aggressive_history": "",
+                    "conservative_history": "",
+                    "neutral_history": "",
+                    "history": "",
+                    "latest_speaker": "",
+                    "current_aggressive_response": "",
+                    "current_conservative_response": "",
+                    "current_neutral_response": "",
+                    "count": 0,
+                }
+            ),
+            "market_report": "",
+            "fundamentals_report": "",
+            "research_evidence": "",
+            "research_evidence_status": "fallback",
+            "research_evidence_error": "",
+            "sentiment_report": "",
+            "news_report": "",
         }
-        if market_bundle is not None:
-            state["market_bundle"] = market_bundle
-        return state
 
     def get_graph_args(self, callbacks: list | None = None) -> dict[str, Any]:
-        """生成调用 LangGraph 图的参数。"""
-        config: dict[str, Any] = {"recursion_limit": self.max_recur_limit}
+        """生成调用 Graph 时使用的参数。
+
+        参数：
+            callbacks：用于跟踪工具执行的可选回调列表。
+                注意：LLM 回调在 LLM 构造函数中单独处理。"""
+        config = {"recursion_limit": self.max_recur_limit}
         if callbacks:
             config["callbacks"] = callbacks
         return {

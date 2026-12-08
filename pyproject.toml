@@ -39,11 +39,6 @@ dev = [
     "ruff>=0.16",
     "pytest>=8.0",
     "pytest-subtests>=0.13",
-    "httpx>=0.27",
-]
-platform = [
-    "fastapi>=0.115",
-    "uvicorn[standard]>=0.32",
 ]
 # Amazon Bedrock support (AWS SigV4 auth + boto3). Optional so the core install
 # stays lean: pip install "trader[bedrock]".
@@ -62,7 +57,7 @@ include = ["tradingagents*", "cli*"]
 
 [tool.setuptools.package-data]
 cli = ["static/*"]
-tradingagents = ["assets/*.svg", "platform/migrations/*.sql"]
+tradingagents = ["assets/*.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

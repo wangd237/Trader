@@ -24,8 +24,7 @@ def test_no_env_uses_built_in_defaults(monkeypatch):
     assert config["deep_think_llm"] == "gpt-6-sol"
     assert config["quick_think_llm"] == "gpt-6-luna"
     assert config["backend_url"] is None
-    assert config["use_llm"] is False
-    assert config["max_recur_limit"] == 100
+    assert config["max_debate_rounds"] == 1
     assert config["checkpoint_enabled"] is False
 
 
@@ -48,10 +47,13 @@ def test_string_overrides(monkeypatch):
 def test_int_coercion(monkeypatch):
     config = _config_with_env(
         monkeypatch,
-        TRADINGAGENTS_MAX_RECUR_LIMIT="150",
+        TRADINGAGENTS_MAX_DEBATE_ROUNDS="3",
+        TRADINGAGENTS_MAX_RISK_ROUNDS="2",
     )
-    assert config["max_recur_limit"] == 150
-    assert isinstance(config["max_recur_limit"], int)
+    assert config["max_debate_rounds"] == 3
+    assert isinstance(config["max_debate_rounds"], int)
+    assert config["max_risk_discuss_rounds"] == 2
+    assert isinstance(config["max_risk_discuss_rounds"], int)
 
 
 @pytest.mark.parametrize(
@@ -92,10 +94,10 @@ def test_empty_env_value_is_passthrough(monkeypatch):
     config = _config_with_env(
         monkeypatch,
         TRADINGAGENTS_LLM_PROVIDER="",
-        TRADINGAGENTS_MAX_RECUR_LIMIT="",
+        TRADINGAGENTS_MAX_DEBATE_ROUNDS="",
     )
     assert config["llm_provider"] == "openai"
-    assert config["max_recur_limit"] == 100
+    assert config["max_debate_rounds"] == 1
 
 
 def test_empty_path_value_keeps_the_default_path(monkeypatch):
@@ -115,8 +117,8 @@ def test_empty_path_value_keeps_the_default_path(monkeypatch):
 
 def test_invalid_int_raises(monkeypatch):
     """无效整数字符串应在模块导入时抛出 ValueError，不能静默使用错误配置。"""
-    monkeypatch.setenv("TRADINGAGENTS_MAX_RECUR_LIMIT", "not-a-number")
-    with pytest.raises(ValueError, match="TRADINGAGENTS_MAX_RECUR_LIMIT"):
+    monkeypatch.setenv("TRADINGAGENTS_MAX_DEBATE_ROUNDS", "not-a-number")
+    with pytest.raises(ValueError, match="TRADINGAGENTS_MAX_DEBATE_ROUNDS"):
         default_config_module.build_default_config()
 
 

@@ -48,10 +48,8 @@ def test_a_current_run_is_still_served_yahoo_statements():
 
 
 @pytest.mark.unit
-def test_statements_come_from_sec_edgar_first_when_configured():
-    cfg = copy.deepcopy(default_config.DEFAULT_CONFIG)
-    cfg["data_vendors"]["fundamental_data"] = "sec_edgar,yfinance"
-    set_config(cfg)
+def test_statements_come_from_sec_edgar_first_by_default():
+    set_config(copy.deepcopy(default_config.DEFAULT_CONFIG))
     served = []
     chain = {name: (lambda *a, _n=name, **k: served.append(_n) or f"{_n} statements")
              for name in router.VENDOR_METHODS["get_balance_sheet"]}

@@ -81,15 +81,6 @@ def _format_articles(articles: list[dict]) -> str:
     return out
 
 
-_DEFAULT_GLOBAL_NEWS_QUERIES = [
-    "Federal Reserve interest rates inflation",
-    "S&P 500 earnings GDP economic outlook",
-    "geopolitical risk trade war sanctions",
-    "ECB Bank of England BOJ central bank policy",
-    "oil commodities supply chain energy",
-]
-
-
 def get_news_yfinance(
     ticker: str,
     start_date: str,
@@ -101,7 +92,7 @@ def get_news_yfinance(
     明确标记该代码的文章。若找不到或均无响应，代表 Yahoo 新闻源不可用，
     不能据此判断市场没有新闻，应尝试下一个已配置提供商。
     搜索只覆盖部分样本，窗口内搜索为空也不能直接推断没有新闻。"""
-    article_limit = get_config().get("news_article_limit", 20)
+    article_limit = get_config()["news_article_limit"]
     # 与其他 yfinance 数据接口一样，使用标准化 ticker 查询 Yahoo；
     # 原始券商、外汇或加密资产别名（如 XAUUSD、BTCUSD）可能静默查不到新闻。
     # 报告标题仍保留用户原始输入代码。
@@ -156,10 +147,10 @@ def get_global_news_yfinance(
         包含全球新闻文章的格式化字符串。"""
     config = get_config()
     if look_back_days is None:
-        look_back_days = config.get("global_news_lookback_days", 7)
+        look_back_days = config["global_news_lookback_days"]
     if limit is None:
-        limit = config.get("global_news_article_limit", 10)
-    search_queries = config.get("global_news_queries", _DEFAULT_GLOBAL_NEWS_QUERIES)
+        limit = config["global_news_article_limit"]
+    search_queries = config["global_news_queries"]
 
     curr_dt = datetime.strptime(as_of_date, "%Y-%m-%d")
     start_dt = curr_dt - relativedelta(days=look_back_days)
